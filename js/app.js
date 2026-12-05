@@ -8,7 +8,7 @@
 
 import { store, todayISO } from './store.js';
 import { QUICK_TEMPLATES, findGymExercise, findCardioType } from './catalog.js';
-import { calculateWorkoutCalories, toKg, fromKg } from './calorieEngine.js';
+import { calculateWorkoutCalories, calculateStepsCalories, toKg, fromKg } from './calorieEngine.js';
 import {
   renderDashboardView,
   renderCalendarView,
@@ -820,10 +820,11 @@ function bindEvents() {
     if (form.id === 'quick-steps-form') {
       e.preventDefault();
       const fd = new FormData(form);
-      const count = Number(fd.get('steps'));
+      const count = Math.round(Number(fd.get('steps')));
       if (Number.isNaN(count) || count < 0) return;
       store.saveSteps(todayISO(), count, 'manual');
-      showToast(`Saved ${Math.round(count).toLocaleString()} steps for today!`);
+      const kcal = calculateStepsCalories(count, state.calibration);
+      showToast(`👟 Saved ${count.toLocaleString()} steps (+${kcal} kcal burnt)!`);
       render();
       return;
     }

@@ -446,7 +446,7 @@ export function computePeriodMetrics(state, period = 'weekly', offset = 0) {
   const trainerWorkouts = enrichedWorkouts.filter(w => w.mode === 'trainer');
   const selfWorkouts = enrichedWorkouts.filter(w => w.mode !== 'trainer');
 
-  const totalKcal = enrichedWorkouts.reduce((s, w) => s + w.calc.grandTotalKcal, 0);
+  const workoutKcal = enrichedWorkouts.reduce((s, w) => s + w.calc.grandTotalKcal, 0);
   const strengthKcal = Math.round(enrichedWorkouts.reduce((s, w) => s + w.calc.strengthBaseKcal, 0));
   const cardioKcal = Math.round(enrichedWorkouts.reduce((s, w) => s + w.calc.cardioBaseKcal, 0));
   const epocKcal = Math.round(enrichedWorkouts.reduce((s, w) => s + w.calc.totalEpocKcal, 0));
@@ -457,18 +457,20 @@ export function computePeriodMetrics(state, period = 'weekly', offset = 0) {
   const totalCardioMin = enrichedWorkouts.reduce((s, w) => s + w.calc.totalCardioMin, 0);
   const totalDurationMin = enrichedWorkouts.reduce((s, w) => s + w.calc.estDurationMin, 0);
 
-  // Daily steps stats in period
+  // Daily steps stats & calories burnt in period
   let totalSteps = 0;
   let stepDaysLogged = 0;
+  let stepsKcal = 0;
   range.days.forEach(d => {
     const st = state.steps[d.iso];
     if (st && st.count > 0) {
       totalSteps += st.count;
       stepDaysLogged += 1;
+      stepsKcal += calculateStepsCalories(st.count, state.calibration);
     }
   });
   const avgDailySteps = stepDaysLogged ? Math.round(totalSteps / stepDaysLogged) : 0;
-  const stepsKcal = calculateStepsCalories(totalSteps, state.calibration);
+  const totalKcal = workoutKcal + stepsKcal;
 
   const muscleSets = { chest: 0, back: 0, legs: 0, shoulders: 0, arms: 0, core: 0, cardio: 0 };
   enrichedWorkouts.forEach(w => {
@@ -494,14 +496,17 @@ export function computePeriodMetrics(state, period = 'weekly', offset = 0) {
     const sKcal = Math.round(dayWorkouts.reduce((s, w) => s + w.calc.strengthBaseKcal, 0));
     const cKcal = Math.round(dayWorkouts.reduce((s, w) => s + w.calc.cardioBaseKcal, 0));
     const eKcal = Math.round(dayWorkouts.reduce((s, w) => s + w.calc.totalEpocKcal, 0));
-    const total = dayWorkouts.reduce((s, w) => s + w.calc.grandTotalKcal, 0);
+    const dayWorkoutKcal = dayWorkouts.reduce((s, w) => s + w.calc.grandTotalKcal, 0);
     const daySteps = state.steps[d.iso]?.count || 0;
+    const dayStepsKcal = calculateStepsCalories(daySteps, state.calibration);
+    const total = dayWorkoutKcal + dayStepsKcal;
     return {
       ...d,
       workouts: dayWorkouts,
       count: dayWorkouts.length,
       strengthKcal: sKcal,
       cardioKcal: cKcal,
+      stepsKcal: dayStepsKcal,
       epocKcal: eKcal,
       totalKcal: total,
       steps: daySteps,
@@ -547,6 +552,7 @@ export function computePeriodMetrics(state, period = 'weekly', offset = 0) {
     workouts: enrichedWorkouts,
     activeDays: uniqueActiveDays.size,
     totalDaysInPeriod: range.days.length,
+    workoutKcal,
     totalKcal,
     strengthKcal,
     cardioKcal,

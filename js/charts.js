@@ -307,16 +307,19 @@ export function renderCalorieStackedChartSVG(dailySeries, period = 'weekly') {
       const cx = padL + slotW * idx + slotW / 2;
       const x = cx - barW / 2;
 
+      const stKcal = d.stepsKcal || 0;
       const sH = (d.strengthKcal / niceMax) * plotH;
       const cH = (d.cardioKcal / niceMax) * plotH;
+      const stH = (stKcal / niceMax) * plotH;
       const eH = (d.epocKcal / niceMax) * plotH;
 
       const yStrength = padT + plotH - sH;
       const yCardio = yStrength - cH;
-      const yEpoc = yCardio - eH;
+      const ySteps = yCardio - stH;
+      const yEpoc = ySteps - eH;
 
-      const modeTag = d.hasTrainer && d.hasSelf ? 'Trainer + Self' : d.hasTrainer ? 'Trainer Enabled' : d.hasSelf ? 'Self' : 'Rest Day';
-      const tooltipText = `${d.iso} (${modeTag}) • Total: ${d.totalKcal} kcal (Strength ${d.strengthKcal} · Cardio ${d.cardioKcal} · EPOC ${d.epocKcal})`;
+      const modeTag = d.hasTrainer && d.hasSelf ? 'Trainer + Self' : d.hasTrainer ? 'Trainer' : d.hasSelf ? 'Self' : stKcal > 0 ? 'Steps Active' : 'Rest Day';
+      const tooltipText = `${d.iso} (${modeTag}) • Total: ${d.totalKcal} kcal (Strength ${d.strengthKcal} · Cardio ${d.cardioKcal} · Steps ${stKcal} · Afterburn ${d.epocKcal})`;
 
       const showLabel = period === 'weekly' || idx === 0 || idx === n - 1 || (idx + 1) % 5 === 0 || d.isToday;
       const labelColor = d.isToday ? '#C8FF2E' : '#94A3B8';
@@ -324,7 +327,9 @@ export function renderCalorieStackedChartSVG(dailySeries, period = 'weekly') {
       // Mode badge dot beneath bar
       const modeDot = d.count > 0
         ? `<circle cx="${cx.toFixed(1)}" cy="${padT + plotH + 9}" r="3" fill="${d.hasTrainer ? '#00E5FF' : '#C8FF2E'}" />`
-        : '';
+        : stKcal > 0
+          ? `<circle cx="${cx.toFixed(1)}" cy="${padT + plotH + 9}" r="2.5" fill="#8B5CF6" />`
+          : '';
 
       const totalValLabel =
         period === 'weekly' && d.totalKcal > 0
@@ -337,6 +342,7 @@ export function renderCalorieStackedChartSVG(dailySeries, period = 'weekly') {
           ${d.totalKcal === 0 ? `<rect x="${x.toFixed(1)}" y="${(padT + plotH - 3).toFixed(1)}" width="${barW.toFixed(1)}" height="3" rx="1.5" fill="rgba(255,255,255,0.08)" />` : ''}
           ${sH > 0 ? `<rect x="${x.toFixed(1)}" y="${yStrength.toFixed(1)}" width="${barW.toFixed(1)}" height="${sH.toFixed(1)}" rx="3" fill="url(#barLime)" />` : ''}
           ${cH > 0 ? `<rect x="${x.toFixed(1)}" y="${yCardio.toFixed(1)}" width="${barW.toFixed(1)}" height="${cH.toFixed(1)}" rx="3" fill="url(#barCyan)" />` : ''}
+          ${stH > 0 ? `<rect x="${x.toFixed(1)}" y="${ySteps.toFixed(1)}" width="${barW.toFixed(1)}" height="${stH.toFixed(1)}" rx="3" fill="url(#barViolet)" />` : ''}
           ${eH > 0 ? `<rect x="${x.toFixed(1)}" y="${yEpoc.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, eH).toFixed(1)}" rx="3" fill="url(#barCoral)" />` : ''}
           ${totalValLabel}
           ${modeDot}
@@ -357,6 +363,10 @@ export function renderCalorieStackedChartSVG(dailySeries, period = 'weekly') {
           <stop offset="0%" stop-color="#00E5FF" />
           <stop offset="100%" stop-color="#2563EB" />
         </linearGradient>
+        <linearGradient id="barViolet" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#A78BFA" />
+          <stop offset="100%" stop-color="#7C3AED" />
+        </linearGradient>
         <linearGradient id="barCoral" x1="0%" y1="0%" x2="0%" y2="100%">
           <stop offset="0%" stop-color="#FF8A3D" />
           <stop offset="100%" stop-color="#FF3D5A" />
@@ -371,15 +381,16 @@ export function renderCalorieStackedChartSVG(dailySeries, period = 'weekly') {
 /**
  * 5. Calorie Composition Glow Donut
  */
-export function renderCalorieCompositionDonutSVG(strengthKcal, cardioKcal, epocKcal) {
-  const total = Math.max(1, strengthKcal + cardioKcal + epocKcal);
+export function renderCalorieCompositionDonutSVG(strengthKcal, cardioKcal, epocKcal, stepsKcal = 0) {
+  const total = Math.max(1, strengthKcal + cardioKcal + epocKcal + stepsKcal);
   const r = 68;
   const circ = 2 * Math.PI * r;
 
   const segs = [
     { val: strengthKcal, color: '#C8FF2E', label: 'Strength' },
     { val: cardioKcal, color: '#00E5FF', label: 'Cardio' },
-    { val: epocKcal, color: '#FF5A36', label: 'EPOC Afterburn' },
+    { val: stepsKcal, color: '#8B5CF6', label: 'Daily Steps' },
+    { val: epocKcal, color: '#FF5A36', label: 'Afterburn' },
   ];
 
   let offset = 0;
@@ -405,7 +416,7 @@ export function renderCalorieCompositionDonutSVG(strengthKcal, cardioKcal, epocK
     })
     .join('');
 
-  const displayTotal = strengthKcal + cardioKcal + epocKcal;
+  const displayTotal = strengthKcal + cardioKcal + epocKcal + stepsKcal;
   return `
     <svg viewBox="0 0 190 190" class="donut-svg" role="img" aria-label="Calorie composition donut">
       <circle cx="95" cy="95" r="${r}" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="15" />

@@ -265,15 +265,15 @@ export function renderDashboardView(state, ui) {
               <span class="quick-label">👟 Today's Steps</span>
               <span class="source-tag">${todayStepsObj?.source === 'apple_health' ? 'Apple Health' : todayStepsObj?.source === 'pebble' ? 'Pebble' : 'Watch / Manual'}</span>
             </div>
-            <button type="button" class="link-btn" data-action="nav" data-view="calibration">Apple Health Sync ↗</button>
+            ${todayStepsKcal ? `<span class="step-kcal-badge">🔥 ${todayStepsKcal} kcal</span>` : `<button type="button" class="link-btn" data-action="nav" data-view="calibration">Apple Health Sync ↗</button>`}
           </div>
           <div class="quick-inline-row">
-            <input type="number" name="steps" min="0" max="100000" step="100" value="${todaySteps || ''}" placeholder="e.g. 8500" aria-label="Today's Steps" />
+            <input type="number" name="steps" min="0" max="200000" step="1" inputmode="numeric" value="${todaySteps || ''}" placeholder="e.g. 5254" aria-label="Today's Steps" />
             <button type="submit" class="ghost-btn sm">Save</button>
           </div>
           <div class="mini-progress-wrap">
             <div class="goal-track-bar"><div class="goal-track-fill cyan-fill" style="width:${stepPct}%"></div></div>
-            <span class="muted-meta">${todaySteps.toLocaleString()} / ${stepGoal.toLocaleString()} (${stepPct}%)${todayStepsKcal ? ` · ~${todayStepsKcal} kcal` : ''}</span>
+            <span class="muted-meta">${todaySteps.toLocaleString()} / ${stepGoal.toLocaleString()} (${stepPct}%)${todayStepsKcal ? ` · ${todayStepsKcal} kcal burnt` : ''}</span>
           </div>
         </form>
 
@@ -309,11 +309,11 @@ export function renderDashboardView(state, ui) {
       <div class="kpi-grid-4">
         <div class="glass-card kpi-card accent-coral">
           <div class="kpi-top">
-            <span class="kpi-label">${ui.period === 'weekly' ? 'Weekly' : 'Monthly'} Workout Burn</span>
+            <span class="kpi-label">${ui.period === 'weekly' ? 'Weekly' : 'Monthly'} Total Burn</span>
             <span class="kpi-badge coral">${metrics.goals.kcalPct}%</span>
           </div>
           <div class="kpi-val">${metrics.totalKcal.toLocaleString()} <small>kcal</small></div>
-          <div class="kpi-sub">Strength ${metrics.strengthKcal} · Cardio ${metrics.cardioKcal} · Afterburn ${metrics.epocKcal}</div>
+          <div class="kpi-sub">Workouts ${metrics.workoutKcal.toLocaleString()} · Steps ${metrics.stepsKcal.toLocaleString()} kcal</div>
         </div>
 
         <div class="glass-card kpi-card accent-lime">
@@ -360,7 +360,7 @@ export function renderDashboardView(state, ui) {
               <div class="ring-metric">
                 <span class="ring-dot" style="background:#FF5A36"></span>
                 <div>
-                  <div class="ring-m-label">Workout Calories</div>
+                  <div class="ring-m-label">Total Calories Burnt</div>
                   <div class="ring-m-val">${metrics.totalKcal.toLocaleString()} / ${metrics.goals.targetKcal.toLocaleString()} kcal</div>
                 </div>
                 <span class="ring-m-pct">${metrics.goals.kcalPct}%</span>
@@ -389,11 +389,12 @@ export function renderDashboardView(state, ui) {
           <div class="card-head">
             <div>
               <h3>Calorie Burn Trajectory</h3>
-              <p class="card-sub">Strength + Cardio + Afterburn (${ui.period})</p>
+              <p class="card-sub">Strength + Cardio + Steps + Afterburn (${ui.period})</p>
             </div>
             <div class="inline-legend">
               <span><i style="background:#C8FF2E"></i>Strength</span>
               <span><i style="background:#00E5FF"></i>Cardio</span>
+              <span><i style="background:#8B5CF6"></i>Steps</span>
               <span><i style="background:#FF5A36"></i>Afterburn</span>
             </div>
           </div>
@@ -543,7 +544,10 @@ export function renderCalendarView(state, ui) {
   const activeDaysSet = new Set(allMonthWorkouts.map(w => w.date));
   const trainerDays = new Set(allMonthWorkouts.filter(w => w.mode === 'trainer').map(w => w.date)).size;
   const selfDays = new Set(allMonthWorkouts.filter(w => w.mode !== 'trainer').map(w => w.date)).size;
-  const totalKcal = allMonthWorkouts.reduce((s, w) => s + w.calc.grandTotalKcal, 0);
+  const monthStepsKcal = Object.entries(state.steps || {})
+    .filter(([iso]) => iso.startsWith(monthPrefix))
+    .reduce((sum, [, st]) => sum + calculateStepsCalories(st?.count || 0, state.calibration), 0);
+  const totalKcal = allMonthWorkouts.reduce((s, w) => s + w.calc.grandTotalKcal, 0) + monthStepsKcal;
   const totalSets = allMonthWorkouts.reduce((s, w) => s + w.calc.totalSets, 0);
 
   const todayStr = todayISO();
@@ -560,15 +564,17 @@ export function renderCalendarView(state, ui) {
     const hasCardio = dayWorkouts.some(w => (w.cardioExercises || []).length > 0);
     const dayWeight = weightsByDate.get(iso);
     const daySteps = state.steps[iso]?.count || 0;
+    const dayStepsKcal = calculateStepsCalories(daySteps, state.calibration);
+    const combinedDayKcal = dayKcal + dayStepsKcal;
 
     const isToday = iso === todayStr;
     const isSelected = iso === ui.selectedDate;
-    const heatOpacity = dayKcal > 0 ? Math.min(0.28, 0.08 + (dayKcal / 900) * 0.2) : 0;
+    const heatOpacity = combinedDayKcal > 0 ? Math.min(0.28, 0.08 + (combinedDayKcal / 900) * 0.2) : 0;
     const heatBg = hasTrainer && !hasSelf
       ? `rgba(0, 229, 255, ${heatOpacity.toFixed(2)})`
       : hasSelf && !hasTrainer
         ? `rgba(200, 255, 46, ${heatOpacity.toFixed(2)})`
-        : dayKcal > 0
+        : combinedDayKcal > 0
           ? `rgba(139, 92, 246, ${heatOpacity.toFixed(2)})`
           : 'transparent';
 
@@ -592,7 +598,7 @@ export function renderCalendarView(state, ui) {
               ${hasTrainer ? `<span class="cal-pill trainer">TRN</span>` : ''}
               ${hasSelf ? `<span class="cal-pill self">SELF</span>` : ''}
             </div>
-            <div class="cal-cell-kcal">${dayKcal} <span>kcal</span></div>
+            <div class="cal-cell-kcal">${combinedDayKcal} <span>kcal</span></div>
             <div class="cal-type-dots">
               ${hasGym ? `<i class="dot-gym" title="Gym"></i>` : ''}
               ${hasCardio ? `<i class="dot-cardio" title="Cardio"></i>` : ''}
@@ -600,7 +606,7 @@ export function renderCalendarView(state, ui) {
             </div>
           `
             : daySteps
-              ? `<div class="cal-steps-only">👟 ${(daySteps / 1000).toFixed(1)}k</div>`
+              ? `<div class="cal-steps-only">👟 ${(daySteps / 1000).toFixed(1)}k<div class="cal-cell-kcal">${dayStepsKcal} <span>kcal</span></div></div>`
               : `<div class="cal-rest-label"></div>`
         }
       </button>
@@ -613,6 +619,17 @@ export function renderCalendarView(state, ui) {
     .map(w => ({ ...w, calc: calculateWorkoutCalories(w, state.calibration, state.customExercises) }));
   const selWeight = weightsByDate.get(selDate);
   const selSteps = state.steps[selDate]?.count || 0;
+  const selStepsKcal = calculateStepsCalories(selSteps, state.calibration);
+
+  const selStepsBanner = selSteps > 0
+    ? `<div class="steps-burn-banner">
+        <div>
+          <strong>👟 Daily Steps Burn</strong>
+          <div class="muted-meta">${selSteps.toLocaleString()} steps · calibrated to ${dispWeight(state.calibration.weightKg, unit, 1)}</div>
+        </div>
+        <span class="step-kcal-badge">🔥 ${selStepsKcal} kcal</span>
+      </div>`
+    : '';
 
   const dayInspectorContent = selWorkouts.length
     ? selWorkouts
@@ -711,6 +728,7 @@ export function renderCalendarView(state, ui) {
             </div>
             <button class="ghost-btn sm" data-action="open-logger-date" data-date="${selDate}">+ Add</button>
           </div>
+          ${selStepsBanner}
           ${dayInspectorContent}
         </div>
       </div>
@@ -1090,11 +1108,12 @@ export function renderAnalyticsView(state, ui) {
             </div>
           </div>
           <div class="donut-center">
-            ${renderCalorieCompositionDonutSVG(metrics.strengthKcal, metrics.cardioKcal, metrics.epocKcal)}
+            ${renderCalorieCompositionDonutSVG(metrics.strengthKcal, metrics.cardioKcal, metrics.epocKcal, metrics.stepsKcal)}
           </div>
           <div class="donut-stats-list">
             <div><span><i style="background:#C8FF2E"></i>Strength</span><strong>${metrics.strengthKcal.toLocaleString()} kcal</strong></div>
             <div><span><i style="background:#00E5FF"></i>Cardio</span><strong>${metrics.cardioKcal.toLocaleString()} kcal</strong></div>
+            <div><span><i style="background:#8B5CF6"></i>Daily Steps</span><strong>${metrics.stepsKcal.toLocaleString()} kcal</strong></div>
             <div><span><i style="background:#FF5A36"></i>Afterburn</span><strong>${metrics.epocKcal.toLocaleString()} kcal</strong></div>
           </div>
         </div>
