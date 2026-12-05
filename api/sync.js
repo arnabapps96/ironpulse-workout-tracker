@@ -14,22 +14,28 @@ function getRedisConfig() {
 }
 
 async function redisGet(cfg, key) {
-  const res = await fetch(`${cfg.url}/get/${encodeURIComponent(key)}`, {
-    headers: { Authorization: `Bearer ${cfg.token}` },
-  });
-  if (!res.ok) throw new Error(`Redis GET failed: ${res.status}`);
-  const data = await res.json();
-  return data?.result ? JSON.parse(data.result) : null;
-}
-
-async function redisSet(cfg, key, value) {
-  const res = await fetch(`${cfg.url}/set/${encodeURIComponent(key)}`, {
+  const res = await fetch(`${cfg.url}/`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${cfg.token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify(value),
+    body: JSON.stringify(['GET', key]),
+  });
+  if (!res.ok) throw new Error(`Redis GET failed: ${res.status}`);
+  const data = await res.json();
+  if (!data?.result) return null;
+  return typeof data.result === 'string' ? JSON.parse(data.result) : data.result;
+}
+
+async function redisSet(cfg, key, value) {
+  const res = await fetch(`${cfg.url}/`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(['SET', key, JSON.stringify(value)]),
   });
   if (!res.ok) throw new Error(`Redis SET failed: ${res.status}`);
   return res.json();
