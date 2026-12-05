@@ -1,0 +1,18 @@
+{
+  "name": "IRONPULSE — Workout & Steps Tracker",
+  "short_name": "IRONPULSE",
+  "description": "Fast daily workout, cardio, weight, steps, and stepwise calorie tracker.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#06080F",
+  "theme_color": "#06080F",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

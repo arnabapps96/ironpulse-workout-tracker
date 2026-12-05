@@ -2,9 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IRONPULSE — Workout, Weight & Stepwise Calorie Telemetry</title>
-  <meta name="description" content="Track gym & cardio workout days, Trainer vs Self tags, body weight trends, interactive calendar, and calibrated stepwise per-set calories burnt." />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>IRONPULSE — Workout, Steps & Calorie Tracker</title>
+  <meta name="description" content="Fast daily gym & cardio workout logger with Trainer/Self tags, weight tracking, Apple Health step sync, and stepwise calorie calculations." />
+  <meta name="theme-color" content="#06080F" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="IRONPULSE" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
+  <link rel="apple-touch-icon" href="assets/icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
@@ -28,7 +35,7 @@
         </div>
         <div>
           <div class="brand-name">IRONPULSE</div>
-          <div class="brand-sub">ATHLETIC TELEMETRY</div>
+          <div class="brand-sub">WORKOUT & STEPS</div>
         </div>
       </div>
 
@@ -55,7 +62,7 @@
         </button>
         <button class="nav-item" data-nav-view="calibration">
           <span class="nav-ico">⚙</span>
-          <span>Calibration</span>
+          <span>Sync & Calib</span>
         </button>
       </nav>
 
@@ -63,9 +70,9 @@
         <div class="cal-pill-card" data-nav-view="calibration" role="button" tabindex="0">
           <div class="cal-pill-top">
             <span class="live-dot"></span>
-            <span>CALIBRATION ACTIVE</span>
+            <span>CALIBRATION</span>
           </div>
-          <div class="cal-pill-val" id="sidebar-cal-summary">76.1 kg · 1.00× cal</div>
+          <div class="cal-pill-val" id="sidebar-cal-summary">75.0 kg · 1.00×</div>
         </div>
       </div>
     </aside>
@@ -80,7 +87,7 @@
       <button class="mob-btn mob-cta" data-nav-view="logger"><span>＋</span><small>Log</small></button>
       <button class="mob-btn" data-nav-view="analytics"><span>✦</span><small>Metrics</small></button>
       <button class="mob-btn" data-nav-view="weight"><span>⚖</span><small>Weight</small></button>
-      <button class="mob-btn" data-nav-view="calibration"><span>⚙</span><small>Calib</small></button>
+      <button class="mob-btn" data-nav-view="calibration"><span>⚙</span><small>Sync</small></button>
     </nav>
   </div>
 

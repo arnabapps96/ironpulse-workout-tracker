@@ -1,11 +1,13 @@
 /**
  * IRONPULSE Main Application Controller
- * Handles routing, live zero-flicker stepwise calorie updates, floating SVG tooltips,
- * modal inspection, toast feedback, and store mutations.
+ * Features:
+ * - Automatic Apple Health iOS Shortcut URL sync (?steps=...&weight=...&date=...)
+ * - 1-Tap Quick Templates & Repeat Last Workout with smart previous weight memory
+ * - Thumb-friendly +/- set steppers & zero-flicker live stepwise calorie updates
  */
 
 import { store, todayISO } from './store.js';
-import { findGymExercise, findCardioType } from './catalog.js';
+import { QUICK_TEMPLATES, findGymExercise, findCardioType } from './catalog.js';
 import { calculateWorkoutCalories, toKg, fromKg } from './calorieEngine.js';
 import {
   renderDashboardView,
@@ -21,8 +23,8 @@ import {
 const now = new Date();
 
 const ui = {
-  view: 'dashboard', // dashboard | calendar | logger | analytics | weight | calibration
-  period: 'weekly', // weekly | monthly
+  view: 'dashboard',
+  period: 'weekly',
   periodOffset: 0,
   calYear: now.getFullYear(),
   calMonth: now.getMonth(),
@@ -39,19 +41,118 @@ function createEmptyDraft(date = todayISO()) {
   return {
     id: null,
     date,
-    title: '',
-    mode: 'self', // 'trainer' | 'self'
-    trainerName: '',
-    durationMin: 60,
-    rpe: 7,
-    notes: '',
+    mode: 'self',
+    effort: 'normal',
+    watchKcal: 0,
     gymExercises: [],
     cardioExercises: [],
   };
 }
 
+function buildGymItemWithMemory(exId, customExercises) {
+  const meta = findGymExercise(exId, customExercises);
+  if (!meta) return null;
+  const prevSets = store.getLastSetsForExercise(exId);
+  const sets = prevSets
+    ? prevSets
+    : [
+        { reps: meta.defaultReps || 10, weightKg: meta.defaultWeight ?? 30 },
+        { reps: meta.defaultReps || 10, weightKg: meta.defaultWeight ?? 30 },
+        { reps: meta.defaultReps || 10, weightKg: meta.defaultWeight ?? 30 },
+      ];
+  return {
+    exerciseId: meta.id,
+    name: meta.name,
+    category: meta.category,
+    sets,
+  };
+}
+
+function applyTemplateToDraft(templateId) {
+  const tpl = QUICK_TEMPLATES.find(t => t.id === templateId);
+  if (!tpl) return;
+  const state = store.getState();
+  ui.draftWorkout.gymExercises = tpl.gym
+    .map(id => buildGymItemWithMemory(id, state.customExercises))
+    .filter(Boolean);
+  ui.draftWorkout.cardioExercises = tpl.cardio
+    .map(cId => {
+      const cMeta = findCardioType(cId, state.customExercises);
+      if (!cMeta) return null;
+      return {
+        cardioId: cMeta.id,
+        name: cMeta.name,
+        durationMin: cMeta.defaultDuration || 20,
+        intensity: cMeta.defaultIntensity || 'moderate',
+      };
+    })
+    .filter(Boolean);
+}
+
+function applyRepeatLastToDraft() {
+  const state = store.getState();
+  const last = state.workouts[0];
+  if (!last) return false;
+  ui.draftWorkout = {
+    id: null,
+    date: ui.draftWorkout.date || todayISO(),
+    mode: last.mode || 'self',
+    effort: last.effort || 'normal',
+    watchKcal: 0,
+    gymExercises: JSON.parse(JSON.stringify(last.gymExercises || [])),
+    cardioExercises: JSON.parse(JSON.stringify(last.cardioExercises || [])),
+  };
+  return true;
+}
+
 // =========================================================================
-// TOAST NOTIFICATIONS
+// APPLE HEALTH iOS SHORTCUT URL INGESTION
+// Supports: /?steps=8420&weight=75.4&date=2026-12-05&source=apple_health
+// =========================================================================
+function ingestHealthSyncFromURL() {
+  if (typeof window === 'undefined' || !window.location?.search) return;
+  const params = new URLSearchParams(window.location.search);
+  const rawSteps = params.get('steps');
+  const rawWeight = params.get('weight');
+  const rawDate = params.get('date');
+  const source = params.get('source') || 'apple_health';
+
+  const date = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayISO();
+  const syncedParts = [];
+
+  if (rawSteps !== null && rawSteps !== '') {
+    const cleaned = Number(String(rawSteps).replace(/,/g, ''));
+    if (!Number.isNaN(cleaned) && cleaned >= 0) {
+      store.saveSteps(date, Math.round(cleaned), source);
+      syncedParts.push(`${Math.round(cleaned).toLocaleString()} steps`);
+    }
+  }
+
+  if (rawWeight !== null && rawWeight !== '') {
+    const wNum = Number(String(rawWeight).replace(/,/g, ''));
+    if (!Number.isNaN(wNum) && wNum > 20 && wNum < 350) {
+      const unit = store.getState().calibration.unit || 'kg';
+      store.saveWeight({ date, weightKg: Number(toKg(wNum, unit).toFixed(2)) });
+      syncedParts.push(`${wNum} ${unit}`);
+    }
+  }
+
+  if (syncedParts.length) {
+    // Clean URL without reloading
+    try {
+      const cleanUrl = window.location.pathname;
+      window.history.replaceState({}, document.title, cleanUrl);
+    } catch {
+      // ignore if restricted
+    }
+    setTimeout(() => {
+      showToast(`🍎 Synced from Apple Health: ${syncedParts.join(' · ')}`);
+    }, 150);
+  }
+}
+
+// =========================================================================
+// TOASTS & FLOATING TOOLTIPS
 // =========================================================================
 function showToast(message, type = 'success') {
   const host = document.getElementById('toast-host');
@@ -64,12 +165,9 @@ function showToast(message, type = 'success') {
   setTimeout(() => {
     el.classList.remove('show');
     setTimeout(() => el.remove(), 260);
-  }, 3000);
+  }, 3200);
 }
 
-// =========================================================================
-// FLOATING INTERACTIVE TOOLTIP FOR ALL SVG CHARTS & HEATMAPS
-// =========================================================================
 function initTooltips() {
   const tip = document.getElementById('floating-tooltip');
   if (!tip) return;
@@ -88,9 +186,7 @@ function initTooltips() {
     let left = e.clientX + pad;
     let top = e.clientY - 38;
     const rect = tip.getBoundingClientRect();
-    if (left + rect.width > window.innerWidth - 12) {
-      left = e.clientX - rect.width - pad;
-    }
+    if (left + rect.width > window.innerWidth - 12) left = e.clientX - rect.width - pad;
     if (top < 12) top = e.clientY + pad;
     tip.style.left = `${left}px`;
     tip.style.top = `${top}px`;
@@ -104,14 +200,13 @@ function initTooltips() {
 }
 
 // =========================================================================
-// LIVE PARTIAL UPDATE FOR WORKOUT LOGGER (ZERO FOCUS LOSS!)
+// ZERO-FLICKER LIVE CALORIE UPDATE IN LOGGER
 // =========================================================================
 function refreshLoggerLiveCalories() {
   const state = store.getState();
   const unit = state.calibration.unit || 'kg';
   const calc = calculateWorkoutCalories(ui.draftWorkout, state.calibration, state.customExercises);
 
-  // 1. Update Sticky Stepwise Ledger
   const host = document.getElementById('live-stepwise-ledger-host');
   if (host) {
     const ledgerEl = host.querySelector('.stepwise-ledger');
@@ -122,33 +217,22 @@ function refreshLoggerLiveCalories() {
     }
   }
 
-  // 2. Update Save button kcal readout
   const saveBtn = document.querySelector('[data-action="save-workout"]');
-  if (saveBtn) {
-    saveBtn.textContent = `✓ Save Workout (${calc.grandTotalKcal} kcal)`;
-  }
+  if (saveBtn) saveBtn.textContent = `✓ Save Workout (${calc.grandTotalKcal} kcal)`;
 
-  // 3. Update every gym exercise card total + individual set kcal pills
-  const gymCards = document.querySelectorAll('.draft-ex-card');
-  gymCards.forEach((card, exIdx) => {
+  document.querySelectorAll('.draft-ex-card').forEach((card, exIdx) => {
     const breakdown = calc.gymBreakdowns[exIdx];
     if (!breakdown) return;
     const totalEl = card.querySelector('.ex-total-kcal');
     if (totalEl) totalEl.textContent = `${breakdown.totalKcal.toFixed(1)} kcal`;
 
-    const setKcalEls = card.querySelectorAll('.set-live-kcal');
-    setKcalEls.forEach((el, sIdx) => {
+    card.querySelectorAll('.set-live-kcal').forEach((el, sIdx) => {
       const sCalc = breakdown.sets[sIdx];
-      if (sCalc) {
-        el.innerHTML = `🔥 ${sCalc.totalKcal.toFixed(1)} <small>kcal</small>`;
-        el.title = `Active ${sCalc.activeKcal} + Mechanical ${sCalc.mechanicalKcal} + Recovery ${sCalc.recoveryKcal}`;
-      }
+      if (sCalc) el.textContent = `🔥 ${sCalc.totalKcal.toFixed(1)}`;
     });
   });
 
-  // 4. Update every cardio card total
-  const cardioCards = document.querySelectorAll('.draft-cardio-card');
-  cardioCards.forEach((card, cIdx) => {
+  document.querySelectorAll('.draft-cardio-card').forEach((card, cIdx) => {
     const breakdown = calc.cardioBreakdowns[cIdx];
     if (!breakdown) return;
     const totalEl = card.querySelector('.ex-total-kcal');
@@ -162,48 +246,42 @@ function refreshLoggerLiveCalories() {
 function render() {
   const state = store.getState();
 
-  // Sync nav active state
   document.querySelectorAll('[data-nav-view]').forEach(btn => {
     btn.classList.toggle('active', btn.getAttribute('data-nav-view') === ui.view);
   });
 
-  // Update sidebar quick calibration pill
   const sideCal = document.getElementById('sidebar-cal-summary');
   if (sideCal) {
     const u = state.calibration.unit || 'kg';
     const w = fromKg(state.calibration.weightKg, u).toFixed(1);
-    sideCal.textContent = `${w} ${u} · ${Number(state.calibration.personalFactor).toFixed(2)}× cal`;
+    sideCal.textContent = `${w} ${u} · ${Number(state.calibration.personalFactor).toFixed(2)}×`;
   }
 
   const main = document.getElementById('app-main');
   if (!main) return;
 
-  let html = '';
   switch (ui.view) {
     case 'calendar':
-      html = renderCalendarView(state, ui);
+      main.innerHTML = renderCalendarView(state, ui);
       break;
     case 'logger':
-      html = renderLoggerView(state, ui);
+      main.innerHTML = renderLoggerView(state, ui);
       break;
     case 'analytics':
-      html = renderAnalyticsView(state, ui);
+      main.innerHTML = renderAnalyticsView(state, ui);
       break;
     case 'weight':
-      html = renderWeightView(state, ui);
+      main.innerHTML = renderWeightView(state);
       break;
     case 'calibration':
-      html = renderCalibrationView(state);
+      main.innerHTML = renderCalibrationView(state);
       break;
     case 'dashboard':
     default:
-      html = renderDashboardView(state, ui);
+      main.innerHTML = renderDashboardView(state, ui);
       break;
   }
 
-  main.innerHTML = html;
-
-  // Render modal if active
   const modalHost = document.getElementById('modal-host');
   if (modalHost) {
     modalHost.innerHTML = ui.modalWorkoutId ? renderWorkoutModal(state, ui.modalWorkoutId) : '';
@@ -219,8 +297,8 @@ function bindEvents() {
     if (!btn) return;
 
     const state = store.getState();
+    const unit = state.calibration.unit || 'kg';
 
-    // Top-level Navigation
     if (btn.hasAttribute('data-nav-view')) {
       const targetView = btn.getAttribute('data-nav-view');
       if (targetView === 'logger' && ui.view !== 'logger') {
@@ -235,8 +313,7 @@ function bindEvents() {
     const action = btn.getAttribute('data-action');
     if (!action) return;
 
-    // Prevent bubbling when clicking edit inside workout row card
-    if (action === 'edit-workout' || action === 'delete-workout' || action === 'duplicate-workout') {
+    if (['edit-workout', 'delete-workout', 'duplicate-workout'].includes(action)) {
       e.stopPropagation();
     }
 
@@ -264,10 +341,27 @@ function bindEvents() {
         render();
         break;
 
-      // CALENDAR ACTIONS
+      // DASHBOARD 1-TAP LAUNCHERS
+      case 'start-template':
+        ui.draftWorkout = createEmptyDraft(todayISO());
+        applyTemplateToDraft(btn.getAttribute('data-template'));
+        ui.view = 'logger';
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        break;
+
+      case 'start-repeat-last':
+        ui.draftWorkout = createEmptyDraft(todayISO());
+        if (applyRepeatLastToDraft()) {
+          ui.view = 'logger';
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        break;
+
+      // CALENDAR
       case 'shift-cal-month': {
-        const delta = Number(btn.getAttribute('data-delta'));
-        const d = new Date(ui.calYear, ui.calMonth + delta, 1);
+        const d = new Date(ui.calYear, ui.calMonth + Number(btn.getAttribute('data-delta')), 1);
         ui.calYear = d.getFullYear();
         ui.calMonth = d.getMonth();
         render();
@@ -293,7 +387,7 @@ function bindEvents() {
         render();
         break;
 
-      // WORKOUT INSPECT / EDIT / DELETE / DUPLICATE
+      // WORKOUT INSPECT / EDIT / DELETE
       case 'inspect-workout':
         ui.modalWorkoutId = btn.getAttribute('data-id');
         render();
@@ -336,19 +430,17 @@ function bindEvents() {
           const copy = JSON.parse(JSON.stringify(w));
           copy.id = null;
           copy.date = todayISO();
-          copy.title = `${copy.title || 'Workout'} (Repeat)`;
           store.saveWorkout(copy);
           ui.selectedDate = todayISO();
-          showToast('Workout duplicated to today!');
+          showToast('Workout repeated for today!');
           render();
         }
         break;
       }
 
       case 'delete-workout': {
-        const id = btn.getAttribute('data-id');
-        if (confirm('Delete this workout session?')) {
-          store.deleteWorkout(id);
+        if (confirm('Delete this workout?')) {
+          store.deleteWorkout(btn.getAttribute('data-id'));
           ui.modalWorkoutId = null;
           showToast('Workout deleted', 'info');
           render();
@@ -361,9 +453,27 @@ function bindEvents() {
         render();
         break;
 
-      // LOGGER DRAFT MUTATIONS
+      // LOGGER MUTATIONS
+      case 'draft-apply-template':
+        applyTemplateToDraft(btn.getAttribute('data-template'));
+        showToast('Template loaded — adjust sets/weights as needed');
+        render();
+        break;
+
+      case 'draft-repeat-last':
+        if (applyRepeatLastToDraft()) {
+          showToast('Loaded your previous session!');
+          render();
+        }
+        break;
+
       case 'draft-set-mode':
         ui.draftWorkout.mode = btn.getAttribute('data-mode');
+        render();
+        break;
+
+      case 'draft-set-effort':
+        ui.draftWorkout.effort = btn.getAttribute('data-effort');
         render();
         break;
 
@@ -383,7 +493,7 @@ function bindEvents() {
         const name = nameEl?.value?.trim();
         const category = catEl?.value || 'fullbody';
         if (!name) {
-          showToast('Please enter an exercise name', 'warn');
+          showToast('Enter an exercise name', 'warn');
           return;
         }
         const created = store.addCustomExercise({
@@ -396,54 +506,59 @@ function bindEvents() {
           compound: true,
           bodyweight: false,
           defaultReps: 10,
-          defaultWeight: 40,
+          defaultWeight: 30,
         });
         ui.draftWorkout.gymExercises.push({
           exerciseId: created.id,
           name: created.name,
           category: created.category,
           sets: [
-            { reps: 10, weightKg: 40 },
-            { reps: 10, weightKg: 40 },
-            { reps: 10, weightKg: 40 },
+            { reps: 10, weightKg: 30 },
+            { reps: 10, weightKg: 30 },
+            { reps: 10, weightKg: 30 },
           ],
         });
         ui.showCustomGym = false;
-        showToast(`Added "${name}" to catalog & workout!`);
+        showToast(`Added "${name}"!`);
         render();
         break;
       }
 
       case 'draft-add-gym': {
-        const exId = btn.getAttribute('data-ex-id');
-        const meta = findGymExercise(exId, state.customExercises);
-        if (!meta) return;
-        ui.draftWorkout.gymExercises.push({
-          exerciseId: meta.id,
-          name: meta.name,
-          category: meta.category,
-          sets: [
-            { reps: meta.defaultReps || 10, weightKg: meta.defaultWeight ?? 40 },
-            { reps: meta.defaultReps || 10, weightKg: meta.defaultWeight ?? 40 },
-            { reps: meta.defaultReps || 10, weightKg: meta.defaultWeight ?? 40 },
-          ],
-        });
+        const item = buildGymItemWithMemory(btn.getAttribute('data-ex-id'), state.customExercises);
+        if (!item) return;
+        ui.draftWorkout.gymExercises.push(item);
         render();
         break;
       }
 
-      case 'draft-remove-gym': {
-        const idx = Number(btn.getAttribute('data-ex-idx'));
-        ui.draftWorkout.gymExercises.splice(idx, 1);
+      case 'draft-remove-gym':
+        ui.draftWorkout.gymExercises.splice(Number(btn.getAttribute('data-ex-idx')), 1);
+        render();
+        break;
+
+      case 'step-set': {
+        const exIdx = Number(btn.getAttribute('data-ex-idx'));
+        const setIdx = Number(btn.getAttribute('data-set-idx'));
+        const field = btn.getAttribute('data-field');
+        const delta = Number(btn.getAttribute('data-delta'));
+        const set = ui.draftWorkout.gymExercises[exIdx]?.sets?.[setIdx];
+        if (!set) return;
+        if (field === 'reps') {
+          set.reps = Math.max(0, (Number(set.reps) || 0) + delta);
+        } else if (field === 'weight') {
+          const curDisp = fromKg(set.weightKg || 0, unit);
+          const nextDisp = Math.max(0, Number((curDisp + delta).toFixed(1)));
+          set.weightKg = toKg(nextDisp, unit);
+        }
         render();
         break;
       }
 
       case 'draft-add-set': {
-        const idx = Number(btn.getAttribute('data-ex-idx'));
-        const ex = ui.draftWorkout.gymExercises[idx];
+        const ex = ui.draftWorkout.gymExercises[Number(btn.getAttribute('data-ex-idx'))];
         if (!ex) return;
-        const last = ex.sets[ex.sets.length - 1] || { reps: 10, weightKg: 40 };
+        const last = ex.sets[ex.sets.length - 1] || { reps: 10, weightKg: 30 };
         ex.sets.push({ reps: last.reps, weightKg: last.weightKg });
         render();
         break;
@@ -461,35 +576,61 @@ function bindEvents() {
       }
 
       case 'draft-preset-sets': {
-        const exIdx = Number(btn.getAttribute('data-ex-idx'));
+        const ex = ui.draftWorkout.gymExercises[Number(btn.getAttribute('data-ex-idx'))];
+        if (!ex) return;
         const count = Number(btn.getAttribute('data-sets'));
         const reps = Number(btn.getAttribute('data-reps'));
-        const ex = ui.draftWorkout.gymExercises[exIdx];
-        if (!ex) return;
-        const baseW = ex.sets[0]?.weightKg ?? 40;
+        const baseW = ex.sets[0]?.weightKg ?? 30;
         ex.sets = Array.from({ length: count }, () => ({ reps, weightKg: baseW }));
         render();
         break;
       }
 
       case 'draft-add-cardio': {
-        const cId = btn.getAttribute('data-cardio-id');
-        const meta = findCardioType(cId, state.customExercises);
+        const meta = findCardioType(btn.getAttribute('data-cardio-id'), state.customExercises);
         if (!meta) return;
         ui.draftWorkout.cardioExercises.push({
           cardioId: meta.id,
           name: meta.name,
           durationMin: meta.defaultDuration || 20,
           intensity: meta.defaultIntensity || 'moderate',
-          distance: meta.defaultDistance || 0,
         });
         render();
         break;
       }
 
-      case 'draft-remove-cardio': {
-        const cIdx = Number(btn.getAttribute('data-c-idx'));
-        ui.draftWorkout.cardioExercises.splice(cIdx, 1);
+      case 'draft-remove-cardio':
+        ui.draftWorkout.cardioExercises.splice(Number(btn.getAttribute('data-c-idx')), 1);
+        render();
+        break;
+
+      case 'draft-set-cardio-dur': {
+        const cItem = ui.draftWorkout.cardioExercises[Number(btn.getAttribute('data-c-idx'))];
+        if (!cItem) return;
+        cItem.durationMin = Number(btn.getAttribute('data-min'));
+        render();
+        break;
+      }
+
+      case 'draft-set-cardio-int': {
+        const cItem = ui.draftWorkout.cardioExercises[Number(btn.getAttribute('data-c-idx'))];
+        if (!cItem) return;
+        cItem.intensity = btn.getAttribute('data-intensity');
+        render();
+        break;
+      }
+
+      case 'calibrate-from-draft-watch': {
+        const watchVal = Number(ui.draftWorkout.watchKcal);
+        const calc = calculateWorkoutCalories(ui.draftWorkout, state.calibration, state.customExercises);
+        if (!watchVal || calc.grandTotalKcal <= 0) {
+          showToast('Add exercises and enter your Apple Watch kcal first', 'warn');
+          return;
+        }
+        const curFactor = Number(state.calibration.personalFactor) || 1.0;
+        const nextFactor = Math.max(0.7, Math.min(1.4, Number(((watchVal / calc.grandTotalKcal) * curFactor).toFixed(2))));
+        store.updateCalibration({ personalFactor: nextFactor });
+        showToast(`⌚ Auto-calibrated to ${nextFactor.toFixed(2)}× based on your watch!`);
         render();
         break;
       }
@@ -497,39 +638,52 @@ function bindEvents() {
       case 'save-workout': {
         const d = ui.draftWorkout;
         if (!d.gymExercises.length && !d.cardioExercises.length) {
-          showToast('Add at least one gym exercise or cardio modality first!', 'warn');
+          showToast('Tap at least one gym exercise or cardio type first!', 'warn');
           return;
-        }
-        if (!d.title?.trim()) {
-          const firstGym = d.gymExercises[0]?.name;
-          const firstCardio = d.cardioExercises[0]?.name;
-          d.title = firstGym && firstCardio ? `${firstGym} & Cardio` : firstGym || firstCardio || 'Workout Session';
         }
         store.saveWorkout(d);
         ui.selectedDate = d.date;
         ui.view = 'dashboard';
-        showToast('Workout saved & stepwise calories logged!');
+        showToast('Workout saved!');
         render();
         window.scrollTo({ top: 0, behavior: 'smooth' });
         break;
       }
 
-      // WEIGHT & UNIT ACTIONS
+      // WEIGHT & UNIT
       case 'set-unit':
         store.updateCalibration({ unit: btn.getAttribute('data-unit') });
-        showToast(`Units switched to ${btn.getAttribute('data-unit')}`);
+        showToast(`Switched to ${btn.getAttribute('data-unit')}`);
         render();
         break;
 
-      case 'delete-weight': {
-        const id = btn.getAttribute('data-id');
-        store.deleteWeight(id);
-        showToast('Weigh-in entry removed', 'info');
+      case 'delete-weight':
+        store.deleteWeight(btn.getAttribute('data-id'));
+        showToast('Weigh-in removed', 'info');
+        render();
+        break;
+
+      // APPLE HEALTH SHORTCUT SYNC HELPERS
+      case 'copy-sync-url': {
+        const codeEl = document.getElementById('sync-url-code');
+        const txt = codeEl?.textContent || '';
+        if (navigator.clipboard && txt) {
+          navigator.clipboard.writeText(txt).then(() => showToast('Sync URL copied! Paste into Apple Shortcuts.'));
+        } else {
+          showToast('Copy the URL shown in the box above', 'info');
+        }
+        break;
+      }
+
+      case 'test-health-sync': {
+        store.saveSteps(todayISO(), 8500, 'apple_health');
+        showToast('🍎 Test sync worked! Logged 8,500 steps for today.');
+        ui.view = 'dashboard';
         render();
         break;
       }
 
-      // DATA MANAGEMENT
+      // BACKUP
       case 'export-json': {
         const blob = new Blob([store.exportJSON()], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
@@ -538,33 +692,26 @@ function bindEvents() {
         a.download = `ironpulse-backup-${todayISO()}.json`;
         a.click();
         URL.revokeObjectURL(url);
-        showToast('JSON backup exported!');
+        showToast('Backup exported!');
         break;
       }
 
-      case 'load-demo-data':
-        store.loadDemo();
-        showToast('Demo dataset reloaded!');
-        render();
-        break;
-
       case 'clear-all-data':
-        if (confirm('Clear all workouts and weight entries to start fresh?')) {
+        if (confirm('Reset all workouts, steps, and weight entries?')) {
           store.clearAll();
-          showToast('Cleared! Ready for your real workouts.');
+          showToast('All data cleared.');
           render();
         }
         break;
     }
   });
 
-  // LIVE INPUT HANDLERS (ZERO-FLICKER STEPWISE UPDATES!)
+  // LIVE INPUT HANDLERS
   document.addEventListener('input', e => {
     const el = e.target;
     const state = store.getState();
     const unit = state.calibration.unit || 'kg';
 
-    // Logger search (re-render only picker chips)
     if (el.getAttribute('data-action') === 'logger-search') {
       ui.loggerSearch = el.value;
       const pos = el.selectionStart;
@@ -577,82 +724,52 @@ function bindEvents() {
       return;
     }
 
-    // Draft top-level fields
     if (el.hasAttribute('data-draft-field')) {
       const field = el.getAttribute('data-draft-field');
-      ui.draftWorkout[field] = field === 'durationMin' || field === 'rpe' ? Number(el.value) : el.value;
-      if (field === 'rpe') {
-        const labels = ['', 'Very Light', 'Light', 'Easy', 'Moderate', 'Challenging', 'Hard', 'Vigorous', 'Very Hard', 'Near Max', 'All Out'];
-        const readout = document.getElementById('rpe-readout');
-        if (readout) readout.textContent = `${el.value}/10 — ${labels[Number(el.value)] || ''}`;
-        refreshLoggerLiveCalories();
-      }
+      ui.draftWorkout[field] = field === 'watchKcal' ? Math.max(0, Number(el.value) || 0) : el.value;
+      if (field === 'watchKcal') refreshLoggerLiveCalories();
       return;
     }
 
-    // Draft gym set reps / weight
     if (el.hasAttribute('data-draft-set-field')) {
       const field = el.getAttribute('data-draft-set-field');
       const exIdx = Number(el.getAttribute('data-ex-idx'));
       const setIdx = Number(el.getAttribute('data-set-idx'));
       const set = ui.draftWorkout.gymExercises[exIdx]?.sets?.[setIdx];
       if (!set) return;
-      if (field === 'reps') {
-        set.reps = Math.max(0, Number(el.value) || 0);
-      } else if (field === 'weight') {
-        set.weightKg = toKg(Math.max(0, Number(el.value) || 0), unit);
-      }
+      if (field === 'reps') set.reps = Math.max(0, Number(el.value) || 0);
+      else if (field === 'weight') set.weightKg = toKg(Math.max(0, Number(el.value) || 0), unit);
       refreshLoggerLiveCalories();
       return;
     }
 
-    // Draft cardio fields
     if (el.hasAttribute('data-draft-cardio-field')) {
       const field = el.getAttribute('data-draft-cardio-field');
       const cIdx = Number(el.getAttribute('data-c-idx'));
       const item = ui.draftWorkout.cardioExercises[cIdx];
       if (!item) return;
-      item[field] = field === 'intensity' ? el.value : Math.max(0, Number(el.value) || 0);
+      item[field] = Math.max(0, Number(el.value) || 0);
       refreshLoggerLiveCalories();
       return;
     }
 
-    // Calibration sliders live readouts
     if (el.name === 'personalFactor') {
       const span = document.getElementById('cal-factor-val');
       if (span) span.textContent = `${Number(el.value).toFixed(2)}×`;
     } else if (el.name === 'trainerBoostPct') {
       const span = document.getElementById('cal-trainer-val');
       if (span) span.textContent = `+${el.value}%`;
-    } else if (el.name === 'secPerRep') {
-      const span = document.getElementById('cal-tempo-val');
-      if (span) span.textContent = `${el.value}s / rep`;
-    } else if (el.name === 'restMinPerSet') {
-      const span = document.getElementById('cal-rest-val');
-      if (span) span.textContent = `${el.value} min`;
     }
   });
 
-  // Select change for cardio intensity
   document.addEventListener('change', e => {
     const el = e.target;
-    if (el.hasAttribute('data-draft-cardio-field')) {
-      const field = el.getAttribute('data-draft-cardio-field');
-      const cIdx = Number(el.getAttribute('data-c-idx'));
-      const item = ui.draftWorkout.cardioExercises[cIdx];
-      if (item) {
-        item[field] = el.value;
-        refreshLoggerLiveCalories();
-      }
-    }
-
-    // Import JSON file
     if (el.id === 'import-json-input' && el.files?.[0]) {
       const reader = new FileReader();
       reader.onload = () => {
         try {
           store.importJSON(String(reader.result));
-          showToast('Backup imported successfully!');
+          showToast('Backup imported!');
           render();
         } catch {
           showToast('Invalid JSON backup file', 'warn');
@@ -668,6 +785,28 @@ function bindEvents() {
     const state = store.getState();
     const unit = state.calibration.unit || 'kg';
 
+    if (form.id === 'quick-steps-form') {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const count = Number(fd.get('steps'));
+      if (Number.isNaN(count) || count < 0) return;
+      store.saveSteps(todayISO(), count, 'manual');
+      showToast(`Saved ${Math.round(count).toLocaleString()} steps for today!`);
+      render();
+      return;
+    }
+
+    if (form.id === 'quick-weight-form') {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const w = Number(fd.get('weight'));
+      if (!w || w <= 0) return;
+      store.saveWeight({ date: todayISO(), weightKg: Number(toKg(w, unit).toFixed(2)) });
+      showToast(`Logged ${w} ${unit} & synced calorie calibration!`);
+      render();
+      return;
+    }
+
     if (form.id === 'weight-log-form') {
       e.preventDefault();
       const fd = new FormData(form);
@@ -675,10 +814,8 @@ function bindEvents() {
       store.saveWeight({
         date: String(fd.get('date')),
         weightKg: Number(weightKg.toFixed(2)),
-        bodyFatPct: fd.get('bodyFatPct') ? Number(fd.get('bodyFatPct')) : null,
-        note: String(fd.get('note') || '').trim(),
       });
-      showToast('Weigh-in saved & synced to calorie engine!');
+      showToast('Weight saved & synced!');
       render();
       return;
     }
@@ -690,7 +827,7 @@ function bindEvents() {
         startWeightKg: Number(toKg(Number(fd.get('startWeight')), unit).toFixed(2)),
         targetWeightKg: Number(toKg(Number(fd.get('targetWeight')), unit).toFixed(2)),
       });
-      showToast('Weight goal updated!');
+      showToast('Weight target updated!');
       render();
       return;
     }
@@ -705,11 +842,9 @@ function bindEvents() {
         sex: String(fd.get('sex')),
         personalFactor: Number(fd.get('personalFactor')),
         trainerBoostPct: Number(fd.get('trainerBoostPct')),
-        secPerRep: Number(fd.get('secPerRep')),
-        restMinPerSet: Number(fd.get('restMinPerSet')),
         includeEpoc: fd.get('includeEpoc') === 'on',
       });
-      showToast('Calibration profile saved! All metrics updated.');
+      showToast('Calibration saved!');
       render();
       return;
     }
@@ -723,7 +858,7 @@ function bindEvents() {
         const currentFactor = Number(state.calibration.personalFactor) || 1.0;
         const suggested = Math.max(0.7, Math.min(1.4, Number(((act / est) * currentFactor).toFixed(2))));
         store.updateCalibration({ personalFactor: suggested });
-        showToast(`Auto-calibrated multiplier set to ${suggested.toFixed(2)}×!`);
+        showToast(`⌚ Calibration updated to ${suggested.toFixed(2)}×!`);
         render();
       }
       return;
@@ -738,19 +873,17 @@ function bindEvents() {
         weeklySets: Number(fd.get('weeklySets')),
         monthlyDays: Number(fd.get('monthlyDays')),
         monthlyKcal: Number(fd.get('monthlyKcal')),
-        monthlySets: Number(fd.get('monthlySets')),
+        dailySteps: Number(fd.get('dailySteps')),
       });
-      showToast('Weekly & Monthly targets updated!');
+      showToast('Goals saved!');
       render();
       return;
     }
   });
 }
 
-// =========================================================================
-// BOOTSTRAP
-// =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
+  ingestHealthSyncFromURL();
   initTooltips();
   bindEvents();
   render();

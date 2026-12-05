@@ -481,8 +481,7 @@ export function renderWeightTrendChartSVG(weightMetrics, unit = 'kg') {
   const nodes = pts
     .map((p, idx) => {
       const wDisp = fromKg(p.entry.weightKg, unit).toFixed(1);
-      const bf = p.entry.bodyFatPct ? ` · ${p.entry.bodyFatPct}% BF` : '';
-      const tip = `${p.entry.date}: ${wDisp} ${unit}${bf}${p.entry.note ? ' — ' + p.entry.note : ''}`;
+      const tip = `${p.entry.date}: ${wDisp} ${unit}`;
       const showLbl = idx === 0 || idx === pts.length - 1 || idx % stepLabel === 0;
       const shortDate = p.entry.date.slice(5);
       return `
@@ -613,6 +612,80 @@ export function renderConsistencyMatrixSVG(workouts) {
     <svg viewBox="0 0 248 142" class="consistency-matrix-svg" role="img" aria-label="12 week workout consistency matrix">
       ${dayLabels}
       ${cells.join('')}
+    </svg>
+  `;
+}
+
+/**
+ * 9. Daily Steps Bar Chart (Weekly or Monthly) with Daily Goal Target Line
+ */
+export function renderStepsBarChartSVG(dailySeries, stepGoal = 8000, period = 'weekly') {
+  const width = 680;
+  const height = 195;
+  const padL = 48;
+  const padR = 16;
+  const padT = 22;
+  const padB = 30;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const maxSteps = Math.max(...dailySeries.map(d => d.steps || 0), stepGoal, 2000);
+  const niceMax = Math.ceil(maxSteps / 2000) * 2000;
+
+  const yFor = v => padT + plotH - (v / niceMax) * plotH;
+  const goalY = yFor(stepGoal);
+
+  const grid = [0, 0.5, 1]
+    .map(r => {
+      const val = Math.round(niceMax * r);
+      const y = yFor(val);
+      return `
+        <line x1="${padL}" y1="${y.toFixed(1)}" x2="${width - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.06)" stroke-dasharray="${r === 0 ? '' : '3 4'}" />
+        <text x="${padL - 8}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#64748B" font-family="'JetBrains Mono', monospace" font-size="9">${val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}</text>
+      `;
+    })
+    .join('');
+
+  const n = dailySeries.length;
+  const slotW = plotW / Math.max(n, 1);
+  const barW = period === 'weekly' ? Math.min(38, slotW * 0.5) : Math.max(8, Math.min(15, slotW * 0.65));
+
+  const bars = dailySeries
+    .map((d, idx) => {
+      const steps = d.steps || 0;
+      const cx = padL + slotW * idx + slotW / 2;
+      const x = cx - barW / 2;
+      const h = (steps / niceMax) * plotH;
+      const y = padT + plotH - h;
+      const hitGoal = steps >= stepGoal;
+      const showLabel = period === 'weekly' || idx === 0 || idx === n - 1 || (idx + 1) % 5 === 0 || d.isToday;
+      const tip = `${d.iso}: ${steps.toLocaleString()} steps${hitGoal ? ' (Goal hit!)' : ''}`;
+      return `
+        <g class="bar-group" data-tooltip="${tip}">
+          <rect x="${(cx - slotW / 2).toFixed(1)}" y="${padT}" width="${slotW.toFixed(1)}" height="${plotH}" fill="transparent" />
+          ${steps === 0 ? `<rect x="${x.toFixed(1)}" y="${(padT + plotH - 3).toFixed(1)}" width="${barW.toFixed(1)}" height="3" rx="1.5" fill="rgba(255,255,255,0.07)" />` : `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3.5" fill="${hitGoal ? 'url(#stepHitGrad)' : 'url(#stepBaseGrad)'}" />`}
+          ${period === 'weekly' && steps > 0 ? `<text x="${cx.toFixed(1)}" y="${Math.max(12, y - 5).toFixed(1)}" text-anchor="middle" fill="#E2E8F0" font-family="'JetBrains Mono', monospace" font-size="9">${steps >= 1000 ? `${(steps / 1000).toFixed(1)}k` : steps}</text>` : ''}
+          ${showLabel ? `<text x="${cx.toFixed(1)}" y="${height - 8}" text-anchor="middle" fill="${d.isToday ? '#C8FF2E' : '#94A3B8'}" font-family="'Inter', sans-serif" font-size="10">${d.label}</text>` : ''}
+        </g>
+      `;
+    })
+    .join('');
+
+  return `
+    <svg viewBox="0 0 ${width} ${height}" class="stacked-bar-svg" role="img" aria-label="Daily steps chart">
+      <defs>
+        <linearGradient id="stepHitGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#C8FF2E" />
+          <stop offset="100%" stop-color="#10B981" />
+        </linearGradient>
+        <linearGradient id="stepBaseGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#38BDF8" />
+          <stop offset="100%" stop-color="#6366F1" />
+        </linearGradient>
+      </defs>
+      ${grid}
+      <line x1="${padL}" y1="${goalY.toFixed(1)}" x2="${width - padR}" y2="${goalY.toFixed(1)}" stroke="#C8FF2E" stroke-width="1.2" stroke-dasharray="5 4" opacity="0.7" />
+      ${bars}
     </svg>
   `;
 }

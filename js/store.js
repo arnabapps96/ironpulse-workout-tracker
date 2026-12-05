@@ -1,34 +1,34 @@
 /**
- * Application State Store, LocalStorage Persistence, Period Aggregators (Weekly / Monthly),
- * Personal Records Engine, Streak Calculator, and JSON Import/Export.
+ * Clean Production Store (Zero Dummy Data!)
+ * LocalStorage persistence for Workouts, Body Weight, Daily Steps (Apple Health / Pebble / Manual),
+ * Custom Exercises, Calibration, Goals, Smart Previous-Exercise Memory & JSON Export/Import.
  */
 
-import { DEFAULT_CALIBRATION, calculateWorkoutCalories } from './calorieEngine.js';
-import { generateDemoData } from './demoData.js';
+import { DEFAULT_CALIBRATION, calculateWorkoutCalories, calculateStepsCalories } from './calorieEngine.js';
+import { getCategoryMeta, findGymExercise } from './catalog.js';
 
-const STORAGE_KEY = 'ironpulse_tracker_v1';
+const STORAGE_KEY = 'ironpulse_live_v2';
 
 export const DEFAULT_GOALS = {
   weeklyDays: 4,
-  weeklyKcal: 2200,
-  weeklySets: 55,
+  weeklyKcal: 2000,
+  weeklySets: 50,
   monthlyDays: 16,
-  monthlyKcal: 9000,
-  monthlySets: 220,
-  targetWeightKg: 73.0,
-  startWeightKg: 79.4,
+  monthlyKcal: 8500,
+  monthlySets: 200,
+  dailySteps: 8000,
+  targetWeightKg: 72.0,
+  startWeightKg: 75.0,
 };
 
-function createDefaultState() {
-  const demo = generateDemoData();
-  const latestWeight = demo.weights[demo.weights.length - 1]?.weightKg || DEFAULT_CALIBRATION.weightKg;
+function createCleanState() {
   return {
-    version: 1,
-    isDemo: true,
-    calibration: { ...DEFAULT_CALIBRATION, weightKg: latestWeight },
+    version: 2,
+    calibration: { ...DEFAULT_CALIBRATION },
     goals: { ...DEFAULT_GOALS },
-    workouts: demo.workouts,
-    weights: demo.weights,
+    workouts: [],
+    weights: [],
+    steps: {}, // { 'YYYY-MM-DD': { count: 8420, source: 'apple_health' | 'pebble' | 'manual', updatedAt: ISO } }
     customExercises: [],
   };
 }
@@ -43,22 +43,22 @@ class Store {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) {
-        const initial = createDefaultState();
+        const initial = createCleanState();
         localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
         return initial;
       }
       const parsed = JSON.parse(raw);
       return {
-        version: 1,
-        isDemo: Boolean(parsed.isDemo),
+        version: 2,
         calibration: { ...DEFAULT_CALIBRATION, ...(parsed.calibration || {}) },
         goals: { ...DEFAULT_GOALS, ...(parsed.goals || {}) },
         workouts: Array.isArray(parsed.workouts) ? parsed.workouts : [],
         weights: Array.isArray(parsed.weights) ? parsed.weights : [],
+        steps: parsed.steps && typeof parsed.steps === 'object' ? parsed.steps : {},
         customExercises: Array.isArray(parsed.customExercises) ? parsed.customExercises : [],
       };
     } catch {
-      return createDefaultState();
+      return createCleanState();
     }
   }
 
@@ -71,11 +71,6 @@ class Store {
     this.listeners.forEach(fn => fn(this.state));
   }
 
-  subscribe(fn) {
-    this.listeners.add(fn);
-    return () => this.listeners.delete(fn);
-  }
-
   getState() {
     return this.state;
   }
@@ -83,15 +78,21 @@ class Store {
   // --- WORKOUT CRUD ---
   saveWorkout(workout) {
     const id = workout.id || `w_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const record = { ...workout, id };
+    const autoTitle = autoNameWorkout(workout, this.state.customExercises);
+    const record = {
+      id,
+      date: workout.date,
+      title: autoTitle,
+      mode: workout.mode === 'trainer' ? 'trainer' : 'self',
+      effort: workout.effort || 'normal',
+      watchKcal: Number(workout.watchKcal) || 0,
+      gymExercises: workout.gymExercises || [],
+      cardioExercises: workout.cardioExercises || [],
+    };
     const idx = this.state.workouts.findIndex(w => w.id === id);
-    if (idx >= 0) {
-      this.state.workouts[idx] = record;
-    } else {
-      this.state.workouts.push(record);
-    }
+    if (idx >= 0) this.state.workouts[idx] = record;
+    else this.state.workouts.push(record);
     this.state.workouts.sort((a, b) => b.date.localeCompare(a.date));
-    this.state.isDemo = false;
     this.save();
     return record;
   }
@@ -105,15 +106,27 @@ class Store {
     return this.state.workouts.find(w => w.id === id) || null;
   }
 
+  /**
+   * Smart memory: returns the user's most recent sets for an exercise so re-logging is instant!
+   */
+  getLastSetsForExercise(exerciseId) {
+    for (const w of this.state.workouts) {
+      const match = (w.gymExercises || []).find(e => e.exerciseId === exerciseId);
+      if (match && Array.isArray(match.sets) && match.sets.length) {
+        return match.sets.map(s => ({ reps: s.reps, weightKg: s.weightKg }));
+      }
+    }
+    return null;
+  }
+
   // --- WEIGHT CRUD ---
   saveWeight(entry) {
     const id = entry.id || `wt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const weightKg = Number(entry.weightKg);
     const record = {
       id,
       date: entry.date,
-      weightKg: Number(entry.weightKg),
-      bodyFatPct: entry.bodyFatPct ? Number(entry.bodyFatPct) : null,
-      note: entry.note || '',
+      weightKg,
     };
     const existingIdx = this.state.weights.findIndex(w => w.id === id || w.date === record.date);
     if (existingIdx >= 0) {
@@ -122,12 +135,14 @@ class Store {
       this.state.weights.push(record);
     }
     this.state.weights.sort((a, b) => a.date.localeCompare(b.date));
-    // Auto-sync latest weight to calorie calibration engine!
-    const latest = this.state.weights[this.state.weights.length - 1];
-    if (latest) {
-      this.state.calibration.weightKg = latest.weightKg;
+
+    // Set startWeightKg cleanly on very first weigh-in
+    if (this.state.weights.length === 1) {
+      this.state.goals.startWeightKg = weightKg;
     }
-    this.state.isDemo = false;
+    // Auto-sync latest weight into calorie calibration
+    const latest = this.state.weights[this.state.weights.length - 1];
+    if (latest) this.state.calibration.weightKg = latest.weightKg;
     this.save();
     return record;
   }
@@ -135,10 +150,24 @@ class Store {
   deleteWeight(id) {
     this.state.weights = this.state.weights.filter(w => w.id !== id);
     const latest = this.state.weights[this.state.weights.length - 1];
-    if (latest) {
-      this.state.calibration.weightKg = latest.weightKg;
-    }
+    if (latest) this.state.calibration.weightKg = latest.weightKg;
     this.save();
+  }
+
+  // --- DAILY STEPS (Apple Health Shortcut / Pebble / Manual) ---
+  saveSteps(date, count, source = 'manual') {
+    const cleanCount = Math.max(0, Math.round(Number(count) || 0));
+    this.state.steps[date] = {
+      count: cleanCount,
+      source,
+      updatedAt: new Date().toISOString(),
+    };
+    this.save();
+    return this.state.steps[date];
+  }
+
+  getSteps(date) {
+    return this.state.steps[date] || null;
   }
 
   // --- CALIBRATION & GOALS ---
@@ -161,20 +190,11 @@ class Store {
   }
 
   // --- DATA MANAGEMENT ---
-  loadDemo() {
-    this.state = createDefaultState();
-    this.save();
-  }
-
   clearAll() {
     this.state = {
-      version: 1,
-      isDemo: false,
+      ...createCleanState(),
       calibration: { ...this.state.calibration },
       goals: { ...this.state.goals },
-      workouts: [],
-      weights: [],
-      customExercises: [],
     };
     this.save();
   }
@@ -187,12 +207,12 @@ class Store {
     const parsed = JSON.parse(jsonStr);
     if (!parsed || typeof parsed !== 'object') throw new Error('Invalid JSON backup');
     this.state = {
-      version: 1,
-      isDemo: false,
+      version: 2,
       calibration: { ...DEFAULT_CALIBRATION, ...(parsed.calibration || {}) },
       goals: { ...DEFAULT_GOALS, ...(parsed.goals || {}) },
       workouts: Array.isArray(parsed.workouts) ? parsed.workouts : [],
       weights: Array.isArray(parsed.weights) ? parsed.weights : [],
+      steps: parsed.steps && typeof parsed.steps === 'object' ? parsed.steps : {},
       customExercises: Array.isArray(parsed.customExercises) ? parsed.customExercises : [],
     };
     this.save();
@@ -202,8 +222,24 @@ class Store {
 export const store = new Store();
 
 // =========================================================================
-// DATE & ANALYTICS HELPERS
+// AUTO-NAME & DATE / ANALYTICS HELPERS
 // =========================================================================
+
+export function autoNameWorkout(workout, customExercises = []) {
+  const gymCats = [];
+  (workout.gymExercises || []).forEach(g => {
+    const meta = findGymExercise(g.exerciseId, customExercises);
+    const lbl = getCategoryMeta(meta?.category || g.category || 'fullbody').label;
+    if (!gymCats.includes(lbl)) gymCats.push(lbl);
+  });
+  const hasCardio = (workout.cardioExercises || []).length > 0;
+  if (gymCats.length === 0 && hasCardio) {
+    const first = workout.cardioExercises[0]?.name;
+    return workout.cardioExercises.length === 1 && first ? first : 'Cardio Session';
+  }
+  const base = gymCats.slice(0, 2).join(' & ') || 'Gym Workout';
+  return hasCardio ? `${base} + Cardio` : `${base} Workout`;
+}
 
 export function todayISO() {
   const d = new Date();
@@ -225,15 +261,12 @@ export function formatNiceDate(iso) {
   return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
-/**
- * Get date range for Weekly (Mon-Sun) or Monthly view with offset (0 = current, -1 = previous, etc.)
- */
 export function getPeriodRange(period = 'weekly', offset = 0) {
   const now = new Date();
   now.setHours(12, 0, 0, 0);
 
   if (period === 'weekly') {
-    const dayOfWeek = (now.getDay() + 6) % 7; // Mon=0 ... Sun=6
+    const dayOfWeek = (now.getDay() + 6) % 7;
     const start = new Date(now);
     start.setDate(now.getDate() - dayOfWeek + offset * 7);
     const end = new Date(start);
@@ -259,7 +292,6 @@ export function getPeriodRange(period = 'weekly', offset = 0) {
     return { startISO: formatISO(start), endISO: formatISO(end), days, label };
   }
 
-  // Monthly
   const start = new Date(now.getFullYear(), now.getMonth() + offset, 1, 12, 0, 0);
   const end = new Date(now.getFullYear(), now.getMonth() + offset + 1, 0, 12, 0, 0);
   const totalDays = end.getDate();
@@ -277,9 +309,6 @@ export function getPeriodRange(period = 'weekly', offset = 0) {
   return { startISO: formatISO(start), endISO: formatISO(end), days, label };
 }
 
-/**
- * Compute comprehensive metrics for a period (Weekly or Monthly)
- */
 export function computePeriodMetrics(state, period = 'weekly', offset = 0) {
   const range = getPeriodRange(period, offset);
   const enrichedWorkouts = state.workouts
@@ -294,7 +323,7 @@ export function computePeriodMetrics(state, period = 'weekly', offset = 0) {
   const selfWorkouts = enrichedWorkouts.filter(w => w.mode !== 'trainer');
 
   const totalKcal = enrichedWorkouts.reduce((s, w) => s + w.calc.grandTotalKcal, 0);
-  const strengthKcal = Math.round(enrichedWorkouts.reduce((s, w) => s + w.calc.strengthActiveKcal + w.calc.strengthMechanicalKcal, 0));
+  const strengthKcal = Math.round(enrichedWorkouts.reduce((s, w) => s + w.calc.strengthBaseKcal, 0));
   const cardioKcal = Math.round(enrichedWorkouts.reduce((s, w) => s + w.calc.cardioBaseKcal, 0));
   const epocKcal = Math.round(enrichedWorkouts.reduce((s, w) => s + w.calc.totalEpocKcal, 0));
 
@@ -302,25 +331,26 @@ export function computePeriodMetrics(state, period = 'weekly', offset = 0) {
   const totalReps = enrichedWorkouts.reduce((s, w) => s + w.calc.totalReps, 0);
   const totalVolumeKg = enrichedWorkouts.reduce((s, w) => s + w.calc.totalVolumeKg, 0);
   const totalCardioMin = enrichedWorkouts.reduce((s, w) => s + w.calc.totalCardioMin, 0);
-  const totalDurationMin = enrichedWorkouts.reduce((s, w) => s + (Number(w.durationMin) || 45), 0);
+  const totalDurationMin = enrichedWorkouts.reduce((s, w) => s + w.calc.estDurationMin, 0);
 
-  // Muscle set counts (for Heatmap + Radar)
-  const muscleSets = {
-    chest: 0,
-    back: 0,
-    legs: 0,
-    shoulders: 0,
-    arms: 0,
-    core: 0,
-    cardio: 0,
-  };
+  // Daily steps stats in period
+  let totalSteps = 0;
+  let stepDaysLogged = 0;
+  range.days.forEach(d => {
+    const st = state.steps[d.iso];
+    if (st && st.count > 0) {
+      totalSteps += st.count;
+      stepDaysLogged += 1;
+    }
+  });
+  const avgDailySteps = stepDaysLogged ? Math.round(totalSteps / stepDaysLogged) : 0;
+  const stepsKcal = calculateStepsCalories(totalSteps, state.calibration);
 
+  const muscleSets = { chest: 0, back: 0, legs: 0, shoulders: 0, arms: 0, core: 0, cardio: 0 };
   enrichedWorkouts.forEach(w => {
     w.calc.gymBreakdowns.forEach(ex => {
       const cat = ex.category === 'fullbody' ? null : ex.category;
-      if (cat && muscleSets[cat] !== undefined) {
-        muscleSets[cat] += ex.setsCount;
-      }
+      if (cat && muscleSets[cat] !== undefined) muscleSets[cat] += ex.setsCount;
       (ex.muscles || []).forEach(m => {
         if (m !== cat && muscleSets[m] !== undefined) {
           muscleSets[m] += ex.setsCount * (ex.category === 'fullbody' ? 0.65 : 0.35);
@@ -331,20 +361,17 @@ export function computePeriodMetrics(state, period = 'weekly', offset = 0) {
       muscleSets.cardio += Math.max(1, Math.round(c.durationMin / 8));
     });
   });
-
   Object.keys(muscleSets).forEach(k => {
     muscleSets[k] = Number(muscleSets[k].toFixed(1));
   });
 
-  // Daily series for charts
   const dailySeries = range.days.map(d => {
     const dayWorkouts = enrichedWorkouts.filter(w => w.date === d.iso);
-    const sKcal = Math.round(dayWorkouts.reduce((s, w) => s + w.calc.strengthActiveKcal + w.calc.strengthMechanicalKcal, 0));
+    const sKcal = Math.round(dayWorkouts.reduce((s, w) => s + w.calc.strengthBaseKcal, 0));
     const cKcal = Math.round(dayWorkouts.reduce((s, w) => s + w.calc.cardioBaseKcal, 0));
     const eKcal = Math.round(dayWorkouts.reduce((s, w) => s + w.calc.totalEpocKcal, 0));
     const total = dayWorkouts.reduce((s, w) => s + w.calc.grandTotalKcal, 0);
-    const hasTrainer = dayWorkouts.some(w => w.mode === 'trainer');
-    const hasSelf = dayWorkouts.some(w => w.mode !== 'trainer');
+    const daySteps = state.steps[d.iso]?.count || 0;
     return {
       ...d,
       workouts: dayWorkouts,
@@ -353,18 +380,18 @@ export function computePeriodMetrics(state, period = 'weekly', offset = 0) {
       cardioKcal: cKcal,
       epocKcal: eKcal,
       totalKcal: total,
-      hasTrainer,
-      hasSelf,
+      steps: daySteps,
+      hasTrainer: dayWorkouts.some(w => w.mode === 'trainer'),
+      hasSelf: dayWorkouts.some(w => w.mode !== 'trainer'),
     };
   });
 
-  // Trainer vs Self comparison
   const trainerStats = {
     count: trainerWorkouts.length,
     totalKcal: trainerWorkouts.reduce((s, w) => s + w.calc.grandTotalKcal, 0),
     avgKcal: trainerWorkouts.length ? Math.round(trainerWorkouts.reduce((s, w) => s + w.calc.grandTotalKcal, 0) / trainerWorkouts.length) : 0,
     avgVolumeKg: trainerWorkouts.length ? Math.round(trainerWorkouts.reduce((s, w) => s + w.calc.totalVolumeKg, 0) / trainerWorkouts.length) : 0,
-    avgRpe: trainerWorkouts.length ? Number((trainerWorkouts.reduce((s, w) => s + (Number(w.rpe) || 7), 0) / trainerWorkouts.length).toFixed(1)) : 0,
+    avgSets: trainerWorkouts.length ? Math.round(trainerWorkouts.reduce((s, w) => s + w.calc.totalSets, 0) / trainerWorkouts.length) : 0,
   };
 
   const selfStats = {
@@ -372,10 +399,9 @@ export function computePeriodMetrics(state, period = 'weekly', offset = 0) {
     totalKcal: selfWorkouts.reduce((s, w) => s + w.calc.grandTotalKcal, 0),
     avgKcal: selfWorkouts.length ? Math.round(selfWorkouts.reduce((s, w) => s + w.calc.grandTotalKcal, 0) / selfWorkouts.length) : 0,
     avgVolumeKg: selfWorkouts.length ? Math.round(selfWorkouts.reduce((s, w) => s + w.calc.totalVolumeKg, 0) / selfWorkouts.length) : 0,
-    avgRpe: selfWorkouts.length ? Number((selfWorkouts.reduce((s, w) => s + (Number(w.rpe) || 7), 0) / selfWorkouts.length).toFixed(1)) : 0,
+    avgSets: selfWorkouts.length ? Math.round(selfWorkouts.reduce((s, w) => s + w.calc.totalSets, 0) / selfWorkouts.length) : 0,
   };
 
-  // Goal targets & Athlete Status Tier
   const targetDays = period === 'weekly' ? state.goals.weeklyDays : state.goals.monthlyDays;
   const targetKcal = period === 'weekly' ? state.goals.weeklyKcal : state.goals.monthlyKcal;
   const targetSets = period === 'weekly' ? state.goals.weeklySets : state.goals.monthlySets;
@@ -385,7 +411,7 @@ export function computePeriodMetrics(state, period = 'weekly', offset = 0) {
   const setsPct = Math.min(100, Math.round((totalSets / Math.max(1, targetSets)) * 100));
   const readinessScore = Math.round(daysPct * 0.4 + kcalPct * 0.35 + setsPct * 0.25);
 
-  let statusTier = { label: 'Recovery Mode', color: '#94A3B8', badge: 'RESTING' };
+  let statusTier = { label: 'Ready to Start', color: '#94A3B8', badge: 'FRESH' };
   if (readinessScore >= 90) statusTier = { label: 'Peak Velocity', color: '#C8FF2E', badge: 'ELITE' };
   else if (readinessScore >= 70) statusTier = { label: 'High Momentum', color: '#00E5FF', badge: 'LOCKED IN' };
   else if (readinessScore >= 45) statusTier = { label: 'Steady Build', color: '#8B5CF6', badge: 'BUILDING' };
@@ -406,6 +432,9 @@ export function computePeriodMetrics(state, period = 'weekly', offset = 0) {
     totalVolumeKg,
     totalCardioMin,
     totalDurationMin,
+    totalSteps,
+    avgDailySteps,
+    stepsKcal,
     muscleSets,
     dailySeries,
     trainerStats,
@@ -416,31 +445,16 @@ export function computePeriodMetrics(state, period = 'weekly', offset = 0) {
   };
 }
 
-/**
- * Compute Current & Longest Workout Streaks (consecutive weeks or active cadence + active day streak)
- */
 export function computeStreaks(workouts) {
   const uniqueDates = [...new Set(workouts.map(w => w.date))].sort();
-  if (uniqueDates.length === 0) return { currentDays: 0, longestDays: 0, activeWeeksStreak: 0, totalWorkouts: 0 };
-
-  // Active day streak (allowing up to 1 rest day gap = athletic momentum streak, plus strict consecutive)
-  let longestStrict = 1;
-  let curStrict = 1;
-  for (let i = 1; i < uniqueDates.length; i++) {
-    const diff = Math.round((parseISO(uniqueDates[i]) - parseISO(uniqueDates[i - 1])) / 86400000);
-    if (diff === 1) {
-      curStrict++;
-      longestStrict = Math.max(longestStrict, curStrict);
-    } else {
-      curStrict = 1;
-    }
+  if (uniqueDates.length === 0) {
+    return { momentumSessions: 0, activeWeeksStreak: 0, totalWorkouts: 0, daysSinceLast: null };
   }
 
-  // Momentum streak (consecutive workouts with max 2 rest days between sessions)
   let momentumCount = 1;
   const today = parseISO(todayISO());
   const lastWorkoutDate = parseISO(uniqueDates[uniqueDates.length - 1]);
-  const daysSinceLast = Math.round((today - lastWorkoutDate) / 86400000);
+  const daysSinceLast = Math.max(0, Math.round((today - lastWorkoutDate) / 86400000));
 
   if (daysSinceLast > 3) {
     momentumCount = 0;
@@ -452,7 +466,6 @@ export function computeStreaks(workouts) {
     }
   }
 
-  // Consecutive active weeks
   const weekKey = iso => {
     const d = parseISO(iso);
     const day = (d.getDay() + 6) % 7;
@@ -477,15 +490,14 @@ export function computeStreaks(workouts) {
 
   return {
     momentumSessions: momentumCount,
-    longestStrictDays: longestStrict,
     activeWeeksStreak,
     totalWorkouts: workouts.length,
-    daysSinceLast: Math.max(0, daysSinceLast),
+    daysSinceLast,
   };
 }
 
 /**
- * Extract Personal Records (top lifts by weight & estimated 1RM via Epley formula)
+ * Best Lifts (simple heaviest weight × reps — no clinical 1RM jargon)
  */
 export function computePersonalRecords(state) {
   const prs = new Map();
@@ -493,11 +505,10 @@ export function computePersonalRecords(state) {
     const calc = calculateWorkoutCalories(w, state.calibration, state.customExercises);
     calc.gymBreakdowns.forEach(ex => {
       ex.sets.forEach(s => {
-        if (s.weightKg <= 0 && !ex.bodyweight) return;
-        const scoreWeight = ex.bodyweight ? s.reps : s.weightKg;
-        const est1RM = ex.bodyweight ? s.reps : Math.round(s.weightKg * (1 + s.reps / 30));
+        if (s.reps <= 0) return;
+        const score = ex.bodyweight ? s.reps : s.weightKg * 100 + s.reps;
         const existing = prs.get(ex.exerciseId);
-        if (!existing || est1RM > existing.est1RM || (est1RM === existing.est1RM && scoreWeight > existing.maxWeightKg)) {
+        if (!existing || score > existing.score) {
           prs.set(ex.exerciseId, {
             exerciseId: ex.exerciseId,
             name: ex.name,
@@ -505,7 +516,7 @@ export function computePersonalRecords(state) {
             bodyweight: ex.bodyweight,
             maxWeightKg: s.weightKg,
             reps: s.reps,
-            est1RM,
+            score,
             date: w.date,
             mode: w.mode,
           });
@@ -514,12 +525,9 @@ export function computePersonalRecords(state) {
     });
   });
 
-  return [...prs.values()].sort((a, b) => b.est1RM - a.est1RM).slice(0, 8);
+  return [...prs.values()].sort((a, b) => b.maxWeightKg - a.maxWeightKg || b.reps - a.reps).slice(0, 8);
 }
 
-/**
- * Weight Tracker Stats & BMI
- */
 export function computeWeightMetrics(state) {
   const sorted = [...state.weights].sort((a, b) => a.date.localeCompare(b.date));
   const current = sorted.length ? sorted[sorted.length - 1] : null;
@@ -534,7 +542,6 @@ export function computeWeightMetrics(state) {
   else if (bmi >= 25 && bmi < 30) { bmiLabel = 'Overweight'; bmiColor = '#F59E0B'; }
   else if (bmi >= 30) { bmiLabel = 'Obese'; bmiColor = '#FF5A36'; }
 
-  // 7-day & 30-day delta
   const findNearDaysAgo = days => {
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - days);
@@ -549,14 +556,16 @@ export function computeWeightMetrics(state) {
   const delta30 = current && ref30 ? Number((current.weightKg - ref30.weightKg).toFixed(1)) : 0;
   const deltaAll = current && first ? Number((current.weightKg - first.weightKg).toFixed(1)) : 0;
 
-  // Goal progress
   const startKg = Number(state.goals.startWeightKg) || (first ? first.weightKg : currentKg);
   const targetKg = Number(state.goals.targetWeightKg) || currentKg;
   const totalNeeded = Math.abs(targetKg - startKg);
-  let goalPct = 100;
-  if (totalNeeded > 0.05) {
-    const movedToward = targetKg < startKg ? startKg - currentKg : currentKg - startKg;
-    goalPct = Math.max(0, Math.min(100, Math.round((movedToward / totalNeeded) * 100)));
+  let goalPct = 0;
+  if (sorted.length > 0) {
+    if (totalNeeded <= 0.05) goalPct = 100;
+    else {
+      const movedToward = targetKg < startKg ? startKg - currentKg : currentKg - startKg;
+      goalPct = Math.max(0, Math.min(100, Math.round((movedToward / totalNeeded) * 100)));
+    }
   }
 
   return {
