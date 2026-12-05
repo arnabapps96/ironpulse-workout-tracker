@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IRONPULSE — Workout, Weight & Stepwise Calorie Telemetry</title>
+  <meta name="description" content="Track gym & cardio workout days, Trainer vs Self tags, body weight trends, interactive calendar, and calibrated stepwise per-set calories burnt." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles/main.css" />
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <div class="app-shell">
+    <!-- DESKTOP SIDEBAR -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 32 32" width="24" height="24" fill="none">
+            <path d="M3 16H9L13 6L19 26L23 16H29" stroke="#C8FF2E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">IRONPULSE</div>
+          <div class="brand-sub">ATHLETIC TELEMETRY</div>
+        </div>
+      </div>
+
+      <nav class="side-nav" aria-label="Primary">
+        <button class="nav-item active" data-nav-view="dashboard">
+          <span class="nav-ico">◈</span>
+          <span>Dashboard</span>
+        </button>
+        <button class="nav-item" data-nav-view="calendar">
+          <span class="nav-ico">▦</span>
+          <span>Calendar</span>
+        </button>
+        <button class="nav-item nav-cta" data-nav-view="logger">
+          <span class="nav-ico">＋</span>
+          <span>Log Workout</span>
+        </button>
+        <button class="nav-item" data-nav-view="analytics">
+          <span class="nav-ico">✦</span>
+          <span>Metrics Lab</span>
+        </button>
+        <button class="nav-item" data-nav-view="weight">
+          <span class="nav-ico">⚖</span>
+          <span>Weight Track</span>
+        </button>
+        <button class="nav-item" data-nav-view="calibration">
+          <span class="nav-ico">⚙</span>
+          <span>Calibration</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="cal-pill-card" data-nav-view="calibration" role="button" tabindex="0">
+          <div class="cal-pill-top">
+            <span class="live-dot"></span>
+            <span>CALIBRATION ACTIVE</span>
+          </div>
+          <div class="cal-pill-val" id="sidebar-cal-summary">76.1 kg · 1.00× cal</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="app-main" id="app-main"></main>
+
+    <!-- MOBILE BOTTOM NAV -->
+    <nav class="mobile-nav" aria-label="Mobile Navigation">
+      <button class="mob-btn active" data-nav-view="dashboard"><span>◈</span><small>Home</small></button>
+      <button class="mob-btn" data-nav-view="calendar"><span>▦</span><small>Cal</small></button>
+      <button class="mob-btn mob-cta" data-nav-view="logger"><span>＋</span><small>Log</small></button>
+      <button class="mob-btn" data-nav-view="analytics"><span>✦</span><small>Metrics</small></button>
+      <button class="mob-btn" data-nav-view="weight"><span>⚖</span><small>Weight</small></button>
+      <button class="mob-btn" data-nav-view="calibration"><span>⚙</span><small>Calib</small></button>
+    </nav>
+  </div>
+
+  <div id="modal-host"></div>
+  <div id="toast-host" class="toast-host"></div>
+  <div id="floating-tooltip" class="floating-tooltip" role="tooltip"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
