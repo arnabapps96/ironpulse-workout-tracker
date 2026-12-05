@@ -1,6 +1,7 @@
 {
   "name": "ironpulse-workout-tracker",
   "version": "1.0.0",
+  "type": "module",
   "description": "High-craft personal workout, cardio, weight, and stepwise calorie calibration tracker ready for Git + Vercel deployment.",
   "private": true,
   "scripts": {
