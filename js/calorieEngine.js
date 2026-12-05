@@ -23,6 +23,7 @@ export const DEFAULT_CALIBRATION = {
   trainerBoostPct: 10, // +10% default for Trainer Enabled pacing
   includeEpoc: true,
   unit: 'kg',
+  shortcutName: 'Sync IronPulse Steps',
 };
 
 export function calculateBMR(cal) {

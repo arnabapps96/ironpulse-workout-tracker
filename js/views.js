@@ -48,6 +48,13 @@ function esc(str) {
     .replace(/"/g, '&quot;');
 }
 
+function cmToFeetInches(cm) {
+  const totalInches = Math.round((Number(cm) || 175) / 2.54);
+  const ft = Math.floor(totalInches / 12);
+  const inches = totalInches % 12;
+  return `${ft}'${inches}"`;
+}
+
 function dispWeight(kg, unit, dec = 1) {
   return `${Number(fromKg(kg, unit).toFixed(dec))} ${unit}`;
 }
@@ -263,9 +270,14 @@ export function renderDashboardView(state, ui) {
           <div class="quick-pill-head">
             <div>
               <span class="quick-label">👟 Today's Steps</span>
-              <span class="source-tag">${todayStepsObj?.source === 'apple_health' ? 'Apple Health' : todayStepsObj?.source === 'pebble' ? 'Pebble' : 'Watch / Manual'}</span>
+              <span class="source-tag">${todayStepsObj?.source === 'apple_health' ? 'Apple Health' : todayStepsObj?.source === 'pebble' ? 'Pebble' : 'Manual'}</span>
             </div>
-            ${todayStepsKcal ? `<span class="step-kcal-badge">🔥 ${todayStepsKcal} kcal</span>` : `<button type="button" class="link-btn" data-action="nav" data-view="calibration">Apple Health Sync ↗</button>`}
+            <div class="quick-head-right">
+              ${todayStepsKcal ? `<span class="step-kcal-badge">🔥 ${todayStepsKcal} kcal</span>` : ''}
+              <button type="button" class="sync-health-btn" data-action="run-ios-shortcut" title="Run '${esc(state.calibration.shortcutName || 'Sync IronPulse Steps')}' iOS Shortcut">
+                ↻ Sync Health
+              </button>
+            </div>
           </div>
           <div class="quick-inline-row">
             <input type="number" name="steps" min="0" max="200000" step="1" inputmode="numeric" value="${todaySteps || ''}" placeholder="e.g. 5254" aria-label="Today's Steps" />
@@ -769,24 +781,27 @@ export function renderLoggerView(state, ui) {
           const dispW = Number(fromKg(s.weightKg || 0, unit).toFixed(1));
           return `
             <div class="set-stepper-row">
-              <span class="set-index-badge">S${setIdx + 1}</span>
-
-              <div class="stepper-box">
-                <button type="button" class="step-btn" data-action="step-set" data-field="reps" data-delta="-1" data-ex-idx="${exIdx}" data-set-idx="${setIdx}">−</button>
-                <input type="number" min="0" max="500" step="1" value="${s.reps}" data-draft-set-field="reps" data-ex-idx="${exIdx}" data-set-idx="${setIdx}" aria-label="Reps" />
-                <span class="unit-mini">reps</span>
-                <button type="button" class="step-btn" data-action="step-set" data-field="reps" data-delta="1" data-ex-idx="${exIdx}" data-set-idx="${setIdx}">+</button>
+              <div class="set-row-top">
+                <span class="set-index-badge">Set ${setIdx + 1}</span>
+                <div class="set-live-kcal">🔥 ${(setCalc?.totalKcal || 0).toFixed(1)} <small>kcal</small></div>
+                <button type="button" class="icon-btn xs danger" data-action="draft-remove-set" data-ex-idx="${exIdx}" data-set-idx="${setIdx}" title="Remove set">✕</button>
               </div>
 
-              <div class="stepper-box">
-                <button type="button" class="step-btn" data-action="step-set" data-field="weight" data-delta="${-weightStep}" data-ex-idx="${exIdx}" data-set-idx="${setIdx}">−</button>
-                <input type="number" min="0" max="1000" step="0.5" value="${dispW}" data-draft-set-field="weight" data-ex-idx="${exIdx}" data-set-idx="${setIdx}" aria-label="Weight" />
-                <span class="unit-mini">${breakdown?.bodyweight ? `+${unit}` : unit}</span>
-                <button type="button" class="step-btn" data-action="step-set" data-field="weight" data-delta="${weightStep}" data-ex-idx="${exIdx}" data-set-idx="${setIdx}">+</button>
-              </div>
+              <div class="set-row-inputs">
+                <div class="stepper-box">
+                  <button type="button" class="step-btn" data-action="step-set" data-field="reps" data-delta="-1" data-ex-idx="${exIdx}" data-set-idx="${setIdx}">−</button>
+                  <input type="number" min="0" max="500" step="1" inputmode="numeric" value="${s.reps}" data-draft-set-field="reps" data-ex-idx="${exIdx}" data-set-idx="${setIdx}" aria-label="Reps" />
+                  <span class="unit-mini">reps</span>
+                  <button type="button" class="step-btn" data-action="step-set" data-field="reps" data-delta="1" data-ex-idx="${exIdx}" data-set-idx="${setIdx}">+</button>
+                </div>
 
-              <div class="set-live-kcal">🔥 ${(setCalc?.totalKcal || 0).toFixed(1)}</div>
-              <button type="button" class="icon-btn xs danger" data-action="draft-remove-set" data-ex-idx="${exIdx}" data-set-idx="${setIdx}" title="Remove set">✕</button>
+                <div class="stepper-box">
+                  <button type="button" class="step-btn" data-action="step-set" data-field="weight" data-delta="${-weightStep}" data-ex-idx="${exIdx}" data-set-idx="${setIdx}">−</button>
+                  <input type="number" min="0" max="1000" step="0.5" inputmode="decimal" value="${dispW}" data-draft-set-field="weight" data-ex-idx="${exIdx}" data-set-idx="${setIdx}" aria-label="Weight" />
+                  <span class="unit-mini">${breakdown?.bodyweight ? `+${unit}` : unit}</span>
+                  <button type="button" class="step-btn" data-action="step-set" data-field="weight" data-delta="${weightStep}" data-ex-idx="${exIdx}" data-set-idx="${setIdx}">+</button>
+                </div>
+              </div>
             </div>
           `;
         })
@@ -1023,13 +1038,19 @@ export function renderLoggerView(state, ui) {
               <label class="form-field">
                 <span>⌚ Apple Watch / Pebble Active kcal (optional)</span>
                 <div class="quick-inline-row">
-                  <input type="number" min="0" max="5000" placeholder="e.g. 380" value="${draft.watchKcal || ''}" data-draft-field="watchKcal" />
+                  <input type="number" min="0" max="5000" inputmode="numeric" placeholder="e.g. 380" value="${draft.watchKcal || ''}" data-draft-field="watchKcal" />
                   <button type="button" class="ghost-btn xs" data-action="calibrate-from-draft-watch" title="Tune your personal multiplier to match your watch">Auto-Tune</button>
                 </div>
               </label>
             </div>
           </div>
         </aside>
+      </div>
+
+      <!-- MOBILE STICKY SAVE BAR -->
+      <div class="mobile-logger-savebar">
+        <div class="mob-save-kcal">🔥 <strong id="mob-save-kcal-num">${calc.grandTotalKcal}</strong> <span>kcal</span></div>
+        <button class="primary-btn" data-action="save-workout">✓ Save Workout</button>
       </div>
     </section>
   `;
@@ -1311,9 +1332,9 @@ export function renderWeightView(state) {
         </div>
 
         <div class="glass-card kpi-card accent-violet">
-          <div class="kpi-top"><span class="kpi-label">BMI</span><span class="kpi-badge" style="color:${wm.bmiColor};background:${wm.bmiColor}1A">${wm.bmiLabel}</span></div>
+          <div class="kpi-top"><span class="kpi-label">Real BMI</span><span class="kpi-badge" style="color:${wm.bmiColor};background:${wm.bmiColor}1A">${wm.bmiLabel}</span></div>
           <div class="kpi-val">${wm.bmi}</div>
-          <div class="kpi-sub">Height: ${state.calibration.heightCm} cm · BMR: ${calculateBMR(state.calibration)} kcal</div>
+          <div class="kpi-sub">Height: ${state.calibration.heightCm} cm (${cmToFeetInches(state.calibration.heightCm)}) · BMR: ${calculateBMR(state.calibration)}</div>
         </div>
       </div>
 
@@ -1355,17 +1376,21 @@ export function renderWeightView(state) {
           <div class="divider-h"></div>
 
           <form id="weight-goal-form" class="stacked-form">
-            <div class="form-grid-2">
+            <div class="form-grid-3">
+              <label class="form-field">
+                <span>Height (cm) · ${cmToFeetInches(state.calibration.heightCm)}</span>
+                <input type="number" name="heightCm" step="1" min="100" max="240" inputmode="numeric" value="${state.calibration.heightCm}" required />
+              </label>
               <label class="form-field">
                 <span>Start (${unit})</span>
-                <input type="number" name="startWeight" step="0.1" value="${fromKg(wm.startKg, unit).toFixed(1)}" />
+                <input type="number" name="startWeight" step="0.1" inputmode="decimal" value="${fromKg(wm.startKg, unit).toFixed(1)}" />
               </label>
               <label class="form-field">
                 <span>Goal (${unit})</span>
-                <input type="number" name="targetWeight" step="0.1" value="${fromKg(wm.targetKg, unit).toFixed(1)}" />
+                <input type="number" name="targetWeight" step="0.1" inputmode="decimal" value="${fromKg(wm.targetKg, unit).toFixed(1)}" />
               </label>
             </div>
-            <button type="submit" class="ghost-btn full sm">Update Target</button>
+            <button type="submit" class="ghost-btn full sm">Save Height & Weight Target</button>
           </form>
         </div>
       </div>
@@ -1490,10 +1515,14 @@ export function renderCalibrationView(state) {
           <code id="sync-url-code">${esc(syncTemplateUrl)}</code>
           <div class="sync-url-actions">
             <button class="ghost-btn sm" data-action="copy-sync-url">Copy Sync URL</button>
-            <button class="primary-btn sm" data-action="test-health-sync">Test Sync Link</button>
+            <button class="primary-btn sm" data-action="run-ios-shortcut">↻ Run iOS Shortcut Now</button>
           </div>
         </div>
-        <p class="muted-meta mt-6">Using <strong>Pebble Core 2 Duo</strong>? Pebble syncs steps to Apple Health (via iOS Pebble/Gadgetbridge) or you can drop your step count directly into the Dashboard's 3-second Today strip.</p>
+        <form id="shortcut-name-form" class="quick-inline-row mt-12">
+          <input type="text" name="shortcutName" value="${esc(cal.shortcutName || 'Sync IronPulse Steps')}" placeholder="Shortcut Name (e.g. Sync IronPulse Steps)" aria-label="Apple Shortcut Name" />
+          <button type="submit" class="ghost-btn sm">Save Name</button>
+        </form>
+        <p class="muted-meta mt-6">Tapping <strong>↻ Sync Health</strong> on your Dashboard launches your Apple Shortcut directly and auto-refreshes steps when you return.</p>
       </div>
 
       <div class="calibration-grid">

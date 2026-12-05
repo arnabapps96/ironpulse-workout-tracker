@@ -218,8 +218,11 @@ function refreshLoggerLiveCalories() {
     }
   }
 
-  const saveBtn = document.querySelector('[data-action="save-workout"]');
+  const saveBtn = document.querySelector('.view-header [data-action="save-workout"]');
   if (saveBtn) saveBtn.textContent = `✓ Save Workout (${calc.grandTotalKcal} kcal)`;
+
+  const mobSaveNum = document.getElementById('mob-save-kcal-num');
+  if (mobSaveNum) mobSaveNum.textContent = String(calc.grandTotalKcal);
 
   document.querySelectorAll('.draft-ex-card').forEach((card, exIdx) => {
     const breakdown = calc.gymBreakdowns[exIdx];
@@ -229,7 +232,7 @@ function refreshLoggerLiveCalories() {
 
     card.querySelectorAll('.set-live-kcal').forEach((el, sIdx) => {
       const sCalc = breakdown.sets[sIdx];
-      if (sCalc) el.textContent = `🔥 ${sCalc.totalKcal.toFixed(1)}`;
+      if (sCalc) el.innerHTML = `🔥 ${sCalc.totalKcal.toFixed(1)} <small>kcal</small>`;
     });
   });
 
@@ -678,11 +681,31 @@ function bindEvents() {
         break;
       }
 
-      case 'test-health-sync': {
-        store.saveSteps(todayISO(), 8500, 'apple_health');
-        showToast('🍎 Test sync worked! Logged 8,500 steps for today.');
-        ui.view = 'dashboard';
-        render();
+      case 'run-ios-shortcut': {
+        const scName = (state.calibration.shortcutName || 'Sync IronPulse Steps').trim();
+        const shortcutUrl = `shortcuts://run-shortcut?name=${encodeURIComponent(scName)}`;
+        showToast(`🍎 Launching "${scName}" Shortcut…`, 'info');
+
+        // Auto-pull latest cloud steps the moment user returns from Shortcuts
+        let pulled = false;
+        const onReturn = async () => {
+          if (pulled || (document.visibilityState && document.visibilityState !== 'visible')) return;
+          pulled = true;
+          document.removeEventListener('visibilitychange', onReturn);
+          window.removeEventListener('focus', onReturn);
+          await new Promise(r => setTimeout(r, 700));
+          const st = await store.pullFromCloud();
+          render();
+          if (st.mode === 'synced') {
+            const todaySteps = store.getState().steps[todayISO()]?.count || 0;
+            const kcal = calculateStepsCalories(todaySteps, store.getState().calibration);
+            showToast(`🍎 Synced ${todaySteps.toLocaleString()} steps (+${kcal} kcal)!`);
+          }
+        };
+        document.addEventListener('visibilitychange', onReturn);
+        window.addEventListener('focus', onReturn);
+
+        window.location.href = shortcutUrl;
         break;
       }
 
@@ -853,14 +876,28 @@ function bindEvents() {
       return;
     }
 
+    if (form.id === 'shortcut-name-form') {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const name = String(fd.get('shortcutName') || '').trim() || 'Sync IronPulse Steps';
+      store.updateCalibration({ shortcutName: name });
+      showToast(`Saved Shortcut name: "${name}"`);
+      render();
+      return;
+    }
+
     if (form.id === 'weight-goal-form') {
       e.preventDefault();
       const fd = new FormData(form);
+      const heightCm = Number(fd.get('heightCm'));
+      if (heightCm >= 100 && heightCm <= 240) {
+        store.updateCalibration({ heightCm });
+      }
       store.updateGoals({
         startWeightKg: Number(toKg(Number(fd.get('startWeight')), unit).toFixed(2)),
         targetWeightKg: Number(toKg(Number(fd.get('targetWeight')), unit).toFixed(2)),
       });
-      showToast('Weight target updated!');
+      showToast('Height & weight goal saved — BMI updated!');
       render();
       return;
     }

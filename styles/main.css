@@ -2787,3 +2787,339 @@ textarea:focus {
   border: 1px solid rgba(139, 92, 246, 0.28);
   font-size: 12.5px;
 }
+
+/* =========================================================================
+   MANUAL APPLE HEALTH SYNC BUTTON & DESKTOP/IPHONE SET STEPPER LAYOUT
+   ========================================================================= */
+button,
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+
+.quick-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sync-health-btn {
+  appearance: none;
+  border: 1px solid rgba(200, 255, 46, 0.42);
+  background: rgba(200, 255, 46, 0.14);
+  color: var(--lime);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 99px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+
+.sync-health-btn:hover,
+.sync-health-btn:active {
+  background: rgba(200, 255, 46, 0.25);
+  transform: scale(0.98);
+}
+
+/* Desktop Set Stepper Layout (clean horizontal flow) */
+.set-stepper-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.set-row-top {
+  display: contents;
+}
+
+.set-row-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  flex: 1;
+}
+
+.set-stepper-row .set-index-badge {
+  order: 1;
+  min-width: 36px;
+}
+
+.set-stepper-row .set-row-inputs {
+  order: 2;
+}
+
+.set-stepper-row .set-live-kcal {
+  order: 3;
+  min-width: 72px;
+}
+
+.set-stepper-row .icon-btn.danger {
+  order: 4;
+}
+
+.mobile-logger-savebar {
+  display: none;
+}
+
+/* =========================================================================
+   IPHONE & MOBILE PWA OPTIMIZATIONS (375px - 820px)
+   ========================================================================= */
+@media (max-width: 820px) {
+  html,
+  body {
+    font-size: 14px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Prevent iOS Safari auto-zoom on focused inputs */
+  input[type='text'],
+  input[type='number'],
+  input[type='date'],
+  input[type='search'],
+  select,
+  textarea {
+    font-size: 16px !important;
+    min-height: 40px;
+  }
+
+  .app-main {
+    padding: calc(14px + env(safe-area-inset-top)) 14px calc(92px + env(safe-area-inset-bottom));
+  }
+
+  .view-section {
+    gap: 14px;
+  }
+
+  .view-header {
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .view-title {
+    font-size: 22px;
+  }
+
+  .header-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .header-actions > .primary-btn {
+    flex: 1;
+    min-height: 42px;
+  }
+
+  .period-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .period-nav,
+  .cal-nav-bar {
+    flex: 1;
+    justify-content: space-between;
+  }
+
+  .period-label,
+  .cal-month-title {
+    min-width: 0;
+    font-size: 11px;
+  }
+
+  .glass-card {
+    padding: 14px;
+    border-radius: 15px;
+  }
+
+  /* Crisp 2x2 KPI grid on iPhone */
+  .kpi-grid-4 {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+
+  .kpi-card {
+    padding: 13px;
+  }
+
+  .kpi-val {
+    font-size: 21px;
+  }
+
+  .kpi-sub {
+    font-size: 10.5px;
+  }
+
+  /* Swipeable single-row templates & muscle category tabs */
+  .templates-row,
+  .cat-tabs,
+  .filter-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .templates-row::-webkit-scrollbar,
+  .cat-tabs::-webkit-scrollbar,
+  .filter-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .templates-row > *,
+  .cat-tabs > *,
+  .filter-chips > * {
+    flex-shrink: 0;
+  }
+
+  /* 2-Row Thumb-Friendly Set Cards on iPhone */
+  .set-stepper-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .set-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    order: 1;
+  }
+
+  .set-row-top .set-index-badge,
+  .set-row-top .set-live-kcal,
+  .set-row-top .icon-btn {
+    order: unset;
+  }
+
+  .set-row-top .set-live-kcal {
+    margin-left: auto;
+  }
+
+  .set-row-inputs {
+    order: 2;
+    gap: 8px;
+  }
+
+  .stepper-box {
+    min-height: 42px;
+  }
+
+  .step-btn {
+    width: 34px;
+    height: 42px;
+    font-size: 17px;
+  }
+
+  .stepper-box input {
+    min-width: 32px;
+    padding: 6px 0;
+  }
+
+  /* Sticky floating Save Workout bar above mobile bottom nav */
+  .mobile-logger-savebar {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    z-index: 55;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: rgba(11, 16, 30, 0.96);
+    backdrop-filter: blur(16px);
+    border: 1px solid rgba(200, 255, 46, 0.42);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  }
+
+  .mob-save-kcal {
+    font-family: var(--font-display);
+    font-size: 18px;
+  }
+
+  .mob-save-kcal span {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  /* Compact iPhone Calendar (fits 375px cleanly without clipping) */
+  .cal-grid {
+    gap: 4px;
+  }
+
+  .cal-cell {
+    min-height: 60px;
+    padding: 4px;
+    border-radius: 9px;
+  }
+
+  .cal-day-num {
+    font-size: 11px;
+  }
+
+  .cal-cell-kcal {
+    font-size: 9.5px;
+  }
+
+  .cal-cell-kcal span,
+  .cal-steps-mini {
+    display: none;
+  }
+
+  .cal-pill {
+    font-size: 7.5px;
+    padding: 1px 3px;
+  }
+
+  /* Compact Workout Rows */
+  .workout-row-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .workout-row-left {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .workout-row-right {
+    justify-content: space-between;
+  }
+
+  .pr-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 9px;
+  }
+
+  .toast-host {
+    left: 14px;
+    right: 14px;
+    bottom: calc(74px + env(safe-area-inset-bottom));
+  }
+
+  .mobile-nav {
+    padding: 7px 4px calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .mob-btn {
+    min-height: 44px;
+    justify-content: center;
+  }
+}
