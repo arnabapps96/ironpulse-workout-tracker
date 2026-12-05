@@ -14,6 +14,9 @@ import { findGymExercise, findCardioType, getIntensityMeta, getEffortMeta } from
 const AVG_SEC_PER_REP = 3.5;
 const AVG_REST_MIN_PER_SET = 1.1;
 
+const DETECTED_TZ =
+  (typeof Intl !== 'undefined' && Intl.DateTimeFormat?.().resolvedOptions?.().timeZone) || 'Asia/Kolkata';
+
 export const DEFAULT_CALIBRATION = {
   weightKg: 75,
   heightCm: 175,
@@ -24,6 +27,7 @@ export const DEFAULT_CALIBRATION = {
   includeEpoc: true,
   unit: 'kg',
   shortcutName: 'Sync IronPulse Steps',
+  timezone: DETECTED_TZ,
 };
 
 export function calculateBMR(cal) {

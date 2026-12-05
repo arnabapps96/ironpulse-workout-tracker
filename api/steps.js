@@ -47,8 +47,20 @@ async function redisSet(cfg, key, value) {
   return res.json();
 }
 
-function todayISO() {
-  return new Date().toISOString().slice(0, 10);
+function localTodayISO(timeZone = 'Asia/Kolkata') {
+  try {
+    // en-CA formats reliably as YYYY-MM-DD in the target IANA timezone
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    // Fallback to IST (+05:30) if an invalid timezone string was passed
+    const ist = new Date(Date.now() + 330 * 60 * 1000);
+    return ist.toISOString().slice(0, 10);
+  }
 }
 
 export default async function handler(req, res) {
@@ -75,13 +87,13 @@ export default async function handler(req, res) {
   const rawSteps = body.steps ?? req.query?.steps;
   const rawWeight = body.weightKg ?? body.weight ?? req.query?.weight;
   const rawDate = body.date ?? req.query?.date;
-  const date = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(String(rawDate)) ? String(rawDate) : todayISO();
+  const rawTz = body.tz ?? req.query?.tz;
 
   try {
     const existing = (await redisGet(cfg, REDIS_KEY)) || {};
     const state = existing.state || {
       version: 2,
-      calibration: { weightKg: 75, heightCm: 175, age: 28, sex: 'male', personalFactor: 1.0, trainerBoostPct: 10, includeEpoc: true, unit: 'kg' },
+      calibration: { weightKg: 75, heightCm: 175, age: 28, sex: 'male', personalFactor: 1.0, trainerBoostPct: 10, includeEpoc: true, unit: 'kg', timezone: 'Asia/Kolkata' },
       goals: { weeklyDays: 4, weeklyKcal: 2000, weeklySets: 50, monthlyDays: 16, monthlyKcal: 8500, monthlySets: 200, dailySteps: 8000, targetWeightKg: 72, startWeightKg: 75 },
       workouts: [],
       weights: [],
@@ -89,10 +101,13 @@ export default async function handler(req, res) {
       customExercises: [],
     };
 
+    const tz = String(rawTz || state.calibration?.timezone || process.env.USER_TIMEZONE || 'Asia/Kolkata').trim();
+    const date = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(String(rawDate)) ? String(rawDate) : localTodayISO(tz);
+
     if (!state.steps || typeof state.steps !== 'object') state.steps = {};
     if (!Array.isArray(state.weights)) state.weights = [];
 
-    const result = { ok: true, date };
+    const result = { ok: true, date, timezone: tz };
 
     if (rawSteps !== undefined && rawSteps !== '') {
       const stepsNum = Math.max(0, Math.round(Number(String(rawSteps).replace(/,/g, '')) || 0));

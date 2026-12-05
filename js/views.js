@@ -1436,8 +1436,9 @@ export function renderCalibrationView(state) {
     ? window.location.origin
     : 'https://your-app.vercel.app';
   const pinPlaceholder = savedPin || 'YOUR_SYNC_PIN';
+  const tzParam = encodeURIComponent(cal.timezone || 'Asia/Kolkata');
   const syncTemplateUrl = cloud.mode === 'synced'
-    ? `${origin}/api/steps?key=${pinPlaceholder}&steps=[Steps]`
+    ? `${origin}/api/steps?key=${pinPlaceholder}&tz=${tzParam}&steps=[Steps]`
     : `${origin}/?steps=[Steps]&source=apple_health`;
 
   const cloudBadgeColor = cloud.mode === 'synced' ? '#C8FF2E' : cloud.mode === 'auth_required' ? '#F59E0B' : '#00E5FF';
