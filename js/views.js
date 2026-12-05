@@ -20,6 +20,7 @@ import {
   fromKg,
 } from './calorieEngine.js';
 import {
+  store,
   computePeriodMetrics,
   computeStreaks,
   computePersonalRecords,
@@ -730,12 +731,15 @@ export function renderLoggerView(state, ui) {
 
   const selectedCat = ui.loggerCategory || 'all';
   const search = (ui.loggerSearch || '').toLowerCase().trim();
+  const cardioSearch = (ui.cardioSearch || '').toLowerCase().trim();
 
   const filteredGym = allGym.filter(e => {
     const catOk = selectedCat === 'all' || e.category === selectedCat;
     const qOk = !search || e.name.toLowerCase().includes(search) || e.category.toLowerCase().includes(search);
     return catOk && qOk;
   });
+
+  const filteredCardio = allCardio.filter(c => !cardioSearch || c.name.toLowerCase().includes(cardioSearch));
 
   const gymCards = (draft.gymExercises || [])
     .map((item, exIdx) => {
@@ -930,7 +934,7 @@ export function renderLoggerView(state, ui) {
             }
 
             <div class="catalog-picker">
-              <input type="search" class="picker-search" placeholder="Search gym exercises (Bench, Squat, Pull-Ups, Curl...)" value="${esc(ui.loggerSearch || '')}" data-action="logger-search" />
+              <input type="search" class="picker-search" placeholder="Search 120+ gym exercises (Pectoral Fly, Reverse Pec Fly, Bench, Squat...)" value="${esc(ui.loggerSearch || '')}" data-action="logger-search" />
               <div class="cat-tabs">
                 <button class="cat-tab ${selectedCat === 'all' ? 'active' : ''}" data-action="set-logger-cat" data-cat="all">All</button>
                 ${GYM_CATEGORIES.map(
@@ -959,21 +963,24 @@ export function renderLoggerView(state, ui) {
           <div class="glass-card">
             <div class="card-head">
               <div>
-                <h3>Cardio</h3>
-                <p class="card-sub">Tap to add — then pick duration & Easy / Moderate / Hard</p>
+                <h3>Cardio (23 Types)</h3>
+                <p class="card-sub">Walking, Running, Swimming, Cycling, Machines & Sports — tap to add</p>
               </div>
             </div>
 
-            <div class="picker-chips-scroll cardio-chips">
-              ${allCardio
-                .map(
-                  c => `<button class="add-ex-chip cardio" data-action="draft-add-cardio" data-cardio-id="${c.id}">
-                    <span class="cat-dot" style="background:#00E5FF"></span>
-                    ${esc(c.name)}
-                    <span class="plus-tag">+</span>
-                  </button>`
-                )
-                .join('')}
+            <div class="catalog-picker">
+              <input type="search" class="picker-search" placeholder="Search cardio (Walking, Running, Swimming, Cycling, Rowing, HIIT...)" value="${esc(ui.cardioSearch || '')}" data-action="cardio-search" />
+              <div class="picker-chips-scroll cardio-chips">
+                ${filteredCardio
+                  .map(
+                    c => `<button class="add-ex-chip cardio" data-action="draft-add-cardio" data-cardio-id="${c.id}">
+                      <span class="cat-dot" style="background:#00E5FF"></span>
+                      ${esc(c.name)}
+                      <span class="plus-tag">+</span>
+                    </button>`
+                  )
+                  .join('')}
+              </div>
             </div>
 
             <div class="draft-list">
@@ -1379,17 +1386,55 @@ export function renderCalibrationView(state) {
   const goals = state.goals;
   const unit = cal.unit || 'kg';
   const bmr = calculateBMR(cal);
+  const cloud = store.getCloudStatus();
+  const savedPin = store.getSyncPin();
   const origin = typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
     ? window.location.origin
     : 'https://your-app.vercel.app';
-  const syncTemplateUrl = `${origin}/?steps=[Steps]&source=apple_health`;
+  const pinPlaceholder = savedPin || 'YOUR_SYNC_PIN';
+  const syncTemplateUrl = cloud.mode === 'synced'
+    ? `${origin}/api/steps?key=${pinPlaceholder}&steps=[Steps]`
+    : `${origin}/?steps=[Steps]&source=apple_health`;
+
+  const cloudBadgeColor = cloud.mode === 'synced' ? '#C8FF2E' : cloud.mode === 'auth_required' ? '#F59E0B' : '#00E5FF';
+  const cloudBadgeLabel = cloud.mode === 'synced' ? '☁ CLOUD SYNCED' : cloud.mode === 'auth_required' ? 'PIN NEEDED' : 'LOCAL ONLY';
 
   return `
     <section class="view-section">
       <div class="view-header">
         <div>
-          <div class="eyebrow">APPLE HEALTH · APPLE WATCH · PEBBLE CORE 2 DUO</div>
+          <div class="eyebrow">FREE CLOUD SYNC · APPLE HEALTH · WEARABLE CALIBRATION</div>
           <h1 class="view-title">Sync & Calibration</h1>
+        </div>
+      </div>
+
+      <!-- FREE VERCEL + UPSTASH REDIS CLOUD SYNC CARD -->
+      <div class="glass-card cloud-sync-card">
+        <div class="card-head">
+          <div>
+            <h3>☁ Free Cross-Device Cloud Sync (iPhone ↔ Mac)</h3>
+            <p class="card-sub">${esc(cloud.message)} · 100% Free forever via Vercel Storage (Upstash Redis Free Tier)</p>
+          </div>
+          <span class="status-pill" style="color:${cloudBadgeColor};border-color:${cloudBadgeColor}55;background:${cloudBadgeColor}14">${cloudBadgeLabel}</span>
+        </div>
+
+        <div class="cloud-sync-layout">
+          <form id="cloud-pin-form" class="stacked-form">
+            <label class="form-field">
+              <span>Your Personal Sync PIN (matches <code>SYNC_SECRET</code> in Vercel)</span>
+              <div class="quick-inline-row">
+                <input type="text" name="syncPin" value="${esc(savedPin)}" placeholder="e.g. my-iron-2026" autocomplete="off" />
+                <button type="submit" class="primary-btn sm">Save & Sync Now</button>
+              </div>
+            </label>
+          </form>
+
+          <div class="cloud-steps-mini">
+            <div><strong>How to enable (2 mins, \$0):</strong></div>
+            <div>1. Deploy this repo on <strong>Vercel</strong> → Open project → <strong>Storage</strong> → Create <strong>Upstash Redis (Free)</strong>.</div>
+            <div>2. In Vercel <strong>Settings → Environment Variables</strong>, add <code>SYNC_SECRET</code> = your chosen PIN, then Redeploy.</div>
+            <div>3. Enter that same PIN here on your iPhone & Mac — everything auto-syncs + Apple Health syncs silently!</div>
+          </div>
         </div>
       </div>
 
@@ -1398,7 +1443,7 @@ export function renderCalibrationView(state) {
         <div class="card-head">
           <div>
             <h3>🍎 Apple Health Automatic Step Sync (iPhone Shortcut)</h3>
-            <p class="card-sub">iOS Safari web apps can't read HealthKit directly, so IRONPULSE includes a built-in Apple Shortcuts bridge for 1-tap or nightly automatic sync!</p>
+            <p class="card-sub">${cloud.mode === 'synced' ? 'Cloud Sync is active — your iPhone Shortcut can push steps SILENTLY in the background via Get Contents of URL!' : 'Works locally via Open URL right now, or silently in the background once Cloud Sync is connected!'}</p>
           </div>
           <span class="status-pill" style="color:#C8FF2E;border-color:#C8FF2E55;background:#C8FF2E14">READY</span>
         </div>

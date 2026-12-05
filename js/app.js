@@ -33,6 +33,7 @@ const ui = {
   modalWorkoutId: null,
   loggerCategory: 'all',
   loggerSearch: '',
+  cardioSearch: '',
   showCustomGym: false,
   draftWorkout: createEmptyDraft(todayISO()),
 };
@@ -254,7 +255,9 @@ function render() {
   if (sideCal) {
     const u = state.calibration.unit || 'kg';
     const w = fromKg(state.calibration.weightKg, u).toFixed(1);
-    sideCal.textContent = `${w} ${u} · ${Number(state.calibration.personalFactor).toFixed(2)}×`;
+    const cloud = store.getCloudStatus();
+    const syncTag = cloud.mode === 'synced' ? ' · ☁ Synced' : '';
+    sideCal.textContent = `${w} ${u} · ${Number(state.calibration.personalFactor).toFixed(2)}×${syncTag}`;
   }
 
   const main = document.getElementById('app-main');
@@ -724,6 +727,18 @@ function bindEvents() {
       return;
     }
 
+    if (el.getAttribute('data-action') === 'cardio-search') {
+      ui.cardioSearch = el.value;
+      const pos = el.selectionStart;
+      render();
+      const nextInput = document.querySelector('[data-action="cardio-search"]');
+      if (nextInput) {
+        nextInput.focus();
+        nextInput.setSelectionRange(pos, pos);
+      }
+      return;
+    }
+
     if (el.hasAttribute('data-draft-field')) {
       const field = el.getAttribute('data-draft-field');
       ui.draftWorkout[field] = field === 'watchKcal' ? Math.max(0, Number(el.value) || 0) : el.value;
@@ -780,10 +795,27 @@ function bindEvents() {
   });
 
   // FORM SUBMISSIONS
-  document.addEventListener('submit', e => {
+  document.addEventListener('submit', async e => {
     const form = e.target;
     const state = store.getState();
     const unit = state.calibration.unit || 'kg';
+
+    if (form.id === 'cloud-pin-form') {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const pin = String(fd.get('syncPin') || '').trim();
+      store.setSyncPin(pin);
+      const status = await store.pullFromCloud();
+      if (status.mode === 'synced') {
+        showToast('☁ Connected & synced with your cloud database!');
+      } else if (status.mode === 'auth_required') {
+        showToast('PIN did not match SYNC_SECRET in Vercel', 'warn');
+      } else {
+        showToast('PIN saved! Connect Upstash Redis in Vercel Storage to activate cloud sync.', 'info');
+      }
+      render();
+      return;
+    }
 
     if (form.id === 'quick-steps-form') {
       e.preventDefault();
@@ -882,9 +914,14 @@ function bindEvents() {
   });
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   ingestHealthSyncFromURL();
   initTooltips();
   bindEvents();
   render();
+  // Silently check Vercel Cloud Sync (Upstash Redis) in background
+  const status = await store.pullFromCloud();
+  if (status.mode === 'synced') {
+    render();
+  }
 });

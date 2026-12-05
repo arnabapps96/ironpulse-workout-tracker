@@ -3,7 +3,7 @@
   "cleanUrls": true,
   "trailingSlash": false,
   "rewrites": [
-    { "source": "/((?!styles/|js/|assets/|manifest\\.json).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|styles/|js/|assets/|manifest\\.json).*)", "destination": "/index.html" }
   ],
   "headers": [
     {

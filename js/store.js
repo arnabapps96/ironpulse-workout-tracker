@@ -8,6 +8,7 @@ import { DEFAULT_CALIBRATION, calculateWorkoutCalories, calculateStepsCalories }
 import { getCategoryMeta, findGymExercise } from './catalog.js';
 
 const STORAGE_KEY = 'ironpulse_live_v2';
+const SYNC_PIN_KEY = 'ironpulse_sync_pin_v1';
 
 export const DEFAULT_GOALS = {
   weeklyDays: 4,
@@ -37,6 +38,128 @@ class Store {
   constructor() {
     this.state = this.load();
     this.listeners = new Set();
+    this.cloudStatus = { mode: 'local', lastSyncedAt: null, message: 'Local device storage' };
+    this._pushTimer = null;
+  }
+
+  getSyncPin() {
+    try {
+      return localStorage.getItem(SYNC_PIN_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  setSyncPin(pin) {
+    try {
+      const clean = String(pin || '').trim();
+      if (clean) localStorage.setItem(SYNC_PIN_KEY, clean);
+      else localStorage.removeItem(SYNC_PIN_KEY);
+    } catch {
+      // ignore
+    }
+  }
+
+  getCloudStatus() {
+    return this.cloudStatus;
+  }
+
+  async pullFromCloud() {
+    if (typeof fetch !== 'function' || typeof window === 'undefined') return this.cloudStatus;
+    try {
+      const pin = this.getSyncPin();
+      const headers = pin ? { 'x-sync-key': pin } : {};
+      const res = await fetch('/api/sync', { headers, cache: 'no-store' });
+      if (!res.ok) {
+        if (res.status === 401) {
+          this.cloudStatus = { mode: 'auth_required', lastSyncedAt: null, message: 'Enter your Sync PIN in Sync & Calib' };
+        } else {
+          this.cloudStatus = { mode: 'local', lastSyncedAt: null, message: 'Local device storage' };
+        }
+        return this.cloudStatus;
+      }
+      const data = await res.json();
+      if (!data || data.configured === false) {
+        this.cloudStatus = { mode: 'local', lastSyncedAt: null, message: 'Local storage (add Upstash Redis in Vercel for cloud sync)' };
+        return this.cloudStatus;
+      }
+
+      if (data.state && typeof data.state === 'object') {
+        // Hydrate from cloud if cloud has data; if cloud is empty and local has data, push local up
+        const cloudHasData =
+          (data.state.workouts?.length || 0) > 0 ||
+          (data.state.weights?.length || 0) > 0 ||
+          Object.keys(data.state.steps || {}).length > 0;
+        const localHasData =
+          this.state.workouts.length > 0 ||
+          this.state.weights.length > 0 ||
+          Object.keys(this.state.steps || {}).length > 0;
+
+        if (cloudHasData) {
+          this.state = {
+            version: 2,
+            calibration: { ...DEFAULT_CALIBRATION, ...(data.state.calibration || {}) },
+            goals: { ...DEFAULT_GOALS, ...(data.state.goals || {}) },
+            workouts: Array.isArray(data.state.workouts) ? data.state.workouts : [],
+            weights: Array.isArray(data.state.weights) ? data.state.weights : [],
+            steps: data.state.steps && typeof data.state.steps === 'object' ? data.state.steps : {},
+            customExercises: Array.isArray(data.state.customExercises) ? data.state.customExercises : [],
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+        } else if (localHasData) {
+          await this.pushToCloud();
+        }
+      }
+
+      this.cloudStatus = {
+        mode: 'synced',
+        lastSyncedAt: data.updatedAt || new Date().toISOString(),
+        message: 'Cloud Synced (Vercel + Upstash)',
+      };
+      this.listeners.forEach(fn => fn(this.state));
+      return this.cloudStatus;
+    } catch {
+      this.cloudStatus = { mode: 'local', lastSyncedAt: null, message: 'Local device storage' };
+      return this.cloudStatus;
+    }
+  }
+
+  async pushToCloud() {
+    if (typeof fetch !== 'function' || typeof window === 'undefined') return false;
+    try {
+      const pin = this.getSyncPin();
+      const headers = { 'Content-Type': 'application/json' };
+      if (pin) headers['x-sync-key'] = pin;
+      const res = await fetch('/api/sync', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ state: this.state }),
+      });
+      if (!res.ok) {
+        if (res.status === 401) {
+          this.cloudStatus = { mode: 'auth_required', lastSyncedAt: null, message: 'Invalid Sync PIN' };
+        }
+        return false;
+      }
+      const data = await res.json();
+      if (data?.configured === false) return false;
+      this.cloudStatus = {
+        mode: 'synced',
+        lastSyncedAt: data.updatedAt || new Date().toISOString(),
+        message: 'Cloud Synced (Vercel + Upstash)',
+      };
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  scheduleCloudPush() {
+    if (this.cloudStatus.mode !== 'synced') return;
+    clearTimeout(this._pushTimer);
+    this._pushTimer = setTimeout(() => {
+      this.pushToCloud();
+    }, 350);
   }
 
   load() {
@@ -68,6 +191,7 @@ class Store {
     } catch (err) {
       console.error('Failed to persist state:', err);
     }
+    this.scheduleCloudPush();
     this.listeners.forEach(fn => fn(this.state));
   }
 
